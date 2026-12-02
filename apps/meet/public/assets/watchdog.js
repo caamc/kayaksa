@@ -155,14 +155,14 @@ export function socket(o, L = LIMITS) {
 }
 
 /** A new record of whether camera video is being sent to one person. */
-export const videoWatch = () => ({ paused: false, why: "", pausedAt: 0, lowSince: 0, upSince: 0, onSince: 0, wait: LIMITS.restoreMs });
+export const videoWatch = () => ({ paused: false, why: "", pausedAt: 0, lowSince: null, upSince: null, onSince: null, wait: LIMITS.restoreMs });
 
 /** Stop sending camera video to this person (sound carries on). `why`: "repairs" or "starved". */
 export function pauseVideo(v0, now, why, L = LIMITS) {
   const v = { ...v0 };
   if (v.paused) return v;
-  v.wait = v.onSince && now - v.onSince < L.relapseMs ? Math.min(L.restoreCapMs, v.wait * 2) : L.restoreMs;
-  v.paused = true; v.why = why; v.pausedAt = now; v.lowSince = 0;
+  v.wait = v.onSince != null && now - v.onSince < L.relapseMs ? Math.min(L.restoreCapMs, v.wait * 2) : L.restoreMs;
+  v.paused = true; v.why = why; v.pausedAt = now; v.lowSince = null;
   return v;
 }
 
@@ -176,16 +176,16 @@ export function pauseVideo(v0, now, why, L = LIMITS) {
  */
 export function video(v0, o, L = LIMITS) {
   let v = { ...v0 };
-  if (!o.up) { v.lowSince = 0; v.upSince = 0; return { v, action: null }; }
-  if (!v.upSince) v.upSince = o.now;
+  if (!o.up) { v.lowSince = null; v.upSince = null; return { v, action: null }; }
+  if (v.upSince == null) v.upSince = o.now;
   if (v.paused) {
     if (o.now - Math.max(v.upSince, v.pausedAt) < v.wait) return { v, action: null };
     v.paused = false; v.why = ""; v.onSince = o.now;
     return { v, action: "resume" };
   }
   if (o.cam && o.kbps != null && o.kbps < L.starvedKbps) {
-    if (!v.lowSince) v.lowSince = o.now;
+    if (v.lowSince == null) v.lowSince = o.now;
     if (o.now - v.lowSince >= L.starvedMs) { v = pauseVideo(v, o.now, "starved", L); return { v, action: "pause" }; }
-  } else v.lowSince = 0;
+  } else v.lowSince = null;
   return { v, action: null };
 }
