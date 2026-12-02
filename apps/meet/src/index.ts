@@ -16,6 +16,9 @@ import { ws, serveFile, mayJoin } from "./workspace";
 import { people, castPublic } from "./people";
 import { calApi, calPages } from "./calendar";
 import { gate as usageGate } from "./usage";
+import { REC_PART, partRefusal, partsOf, finishRecording } from "./recordings";
+import { captionReceipt, RECEIPT_MS } from "./captions";
+import { translate, langCode, langName } from "./translate";
 type C = { Bindings: Env; Variables: { claims: MeetClaims; meeting: any } };
 const app = new Hono<C>();
 const ROOM_RE = /^[a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3}$/;
@@ -36,24 +39,40 @@ app.use("/api/*", sameOrigin());
 // A meeting can be joined with a signed invitation link (guests, old links) or, when there is none,
 // with a Meet by Kayak account that is entitled to the meeting (host, Kayak employee, invited client,
 // or member of the channel the meeting belongs to).
-async function claimsFrom(c: any, roomId?: string): Promise<MeetClaims | null> {
-  const t = c.req.query("t") || c.req.header("X-Meet-Token");
-  if (t) return verifyMeet(c.env.MEET_SIGNING_KEY, t);
+type Refusal = { status: 401 | 403 | 404; code: string; error: string };
+const REFUSE: Record<string, Refusal> = {
+  link: { status: 401, code: "link", error: "This invitation link is not valid or has expired. Ask the host for a new one." },
+  signin: { status: 401, code: "signin", error: "Sign in to join this meeting." },
+  not_invited: { status: 403, code: "not_invited", error: "This meeting hasn't been shared with your account. Ask the host to invite you, or open the guest link they sent you." },
+  none: { status: 404, code: "none", error: "This meeting does not exist. Check the address with the host." },
+  cancelled: { status: 404, code: "cancelled", error: "This meeting was cancelled." },
+};
+/** Who is asking, and may they join? Returns the claims, or the reason they may not (so the page can say what to do). */
+async function accessTo(c: any, roomId?: string): Promise<MeetClaims | Refusal> {
   const id = roomId || c.req.param("room");
-  if (!id || !ROOM_RE.test(id)) return null;
+  const t = c.req.query("t") || c.req.header("X-Meet-Token");
+  if (t) {
+    const cl = await verifyMeet(c.env.MEET_SIGNING_KEY, t);
+    return cl && (!id || cl.r === id) ? cl : REFUSE.link;
+  }
+  if (!id || !ROOM_RE.test(id)) return REFUSE.none;
   const m = await currentMember(c);
-  if (!m) return null;
+  if (!m) return REFUSE.signin;
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(id).first();
-  if (!mt || !(await mayJoin(c.env, m, mt))) return null;
+  if (!mt) return REFUSE.none;
+  if (mt.status === "cancelled") return REFUSE.cancelled;
+  if (!(await mayJoin(c.env, m, mt))) return REFUSE.not_invited;
   const host = mt.host_email === m.email || (mt.parent_id && m.kind === "employee" && ((await c.env.DB.prepare("SELECT host_email FROM meetings WHERE id = ?").bind(mt.parent_id).first()) as any)?.host_email === m.email);
   return { r: id, role: host ? "host" : m.kind === "employee" ? "member" : "guest", n: m.name, e: m.email, x: Date.now() + 12 * 3_600_000 };
 }
+const refused = (a: MeetClaims | Refusal): a is Refusal => "status" in a;
 async function needRoom(c: any, next: () => Promise<void>) {
-  const cl = await claimsFrom(c);
-  const id = c.req.param("room") || cl?.r;
-  if (!cl || cl.r !== id) return c.json({ error: "This invitation link is not valid or has expired. Ask the host for a new one." }, 401);
+  const cl = await accessTo(c);
+  if (refused(cl)) return c.json({ error: cl.error, code: cl.code }, cl.status);
+  const id = c.req.param("room") || cl.r;
   const m = await c.env.DB.prepare("SELECT id, title, kind, host_name, starts_at, duration_min, lobby, status FROM meetings WHERE id = ?").bind(id).first();
-  if (!m || m.status === "cancelled") return c.json({ error: "This meeting does not exist or was cancelled." }, 404);
+  if (!m) return c.json({ error: REFUSE.none.error, code: "none" }, 404);
+  if (m.status === "cancelled") return c.json({ error: REFUSE.cancelled.error, code: "cancelled" }, 404);
   c.set("claims", cl);
   c.set("meeting", m);
   await next();
@@ -84,8 +103,8 @@ app.get("/ws/:room", async (c) => {
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin) return c.text("Forbidden", 403);
   const id = c.req.param("room");
-  const cl = await claimsFrom(c, id);
-  if (!cl || cl.r !== id) return c.text("Invalid invitation", 401);
+  const cl = await accessTo(c, id);
+  if (refused(cl)) return c.text(cl.error, cl.status);
   const m = await c.env.DB.prepare("SELECT id, title, kind, lobby, status FROM meetings WHERE id = ?").bind(id).first<any>();
   if (!m || m.status === "cancelled") return c.text("Not found", 404);
   const claims = { ...cl, n: cl.n || str(c.req.query("name"), 60) || "Guest" };
@@ -123,18 +142,19 @@ app.post("/api/transcribe/:room", needRoom, async (c) => {
     if (!text) return c.json({ text: "" });
     const lang = String(r?.transcription_info?.language || "").toLowerCase().slice(0, 8) || (/^[\x00-\x7F]*$/.test(text) ? "en" : "");
     conf = Number.isFinite(conf) ? Math.max(0, Math.min(1, conf)) : NaN;
-    if (lang === "en") return c.json({ text, lang, en: null, conf: Number.isFinite(conf) ? conf : null });
+    if (lang === "en") return c.json(await receipted(c, { text, lang, en: null, conf: Number.isFinite(conf) ? conf : null }));
     // Live translation to English: text first (fast), then the audio itself if that fails.
     let en = await toEnglish(c.env.AI, text, lang);
     if (!en) {
       const t: any = await c.env.AI.run("@cf/openai/whisper-large-v3-turbo" as any, { audio: btoa(bin), task: "translate", vad_filter: true } as any).catch(() => null);
       en = clean(t?.text);
     }
-    return c.json({ text, lang: lang || null, en: en && en.toLowerCase() !== text.toLowerCase() ? en : null, conf: Number.isFinite(conf) ? conf : null });
+    return c.json(await receipted(c, { text, lang: lang || null, en: en && en.toLowerCase() !== text.toLowerCase() ? en : null, conf: Number.isFinite(conf) ? conf : null }));
   } catch (first: any) {
     try {
       const r: any = await c.env.AI.run("@cf/openai/whisper" as any, { audio: [...b] } as any);
-      return c.json({ text: clean(r?.text), fallback: true });
+      const text = clean(r?.text);
+      return c.json(text ? await receipted(c, { text, lang: null, en: null, conf: null, fallback: true }) : { text: "", fallback: true });
     } catch (e: any) {
       // Say why, to the person and in the log: a silent empty caption looks like "captions don't work".
       const why = aiProblem(e, first);
@@ -143,6 +163,13 @@ app.post("/api/transcribe/:room", needRoom, async (c) => {
     }
   }
 });
+
+/** Adds the receipt the meeting room asks for before it shows a line as a caption or writes it to the transcript. */
+async function receipted(c: any, line: { text: string; lang: string | null; en: string | null; conf: number | null; fallback?: boolean }) {
+  const cl: MeetClaims = c.get("claims");
+  const exp = Date.now() + RECEIPT_MS;
+  return { ...line, exp, sig: await captionReceipt(c.env.MEET_SIGNING_KEY, { room: cl.r, who: cl.e || "", text: line.text, en: line.en, lang: line.lang, conf: line.conf, exp }) };
+}
 
 /** Turns a Workers AI failure into a short reason a person can act on (never the raw provider text). */
 function aiProblem(...errs: any[]): { code: string; message: string } {
@@ -154,21 +181,12 @@ function aiProblem(...errs: any[]): { code: string; message: string } {
   return { code: "ai_error", message: "Kayak AI returned an error, so this was not transcribed. Captions will try again." };
 }
 
-/** Translates to English on Workers AI. m2m100 when the language is known, otherwise an LLM. */
+/** English for a caption or a chat line ("" when it could not be translated). */
 async function toEnglish(ai: Ai, text: string, lang?: string): Promise<string> {
-  if (lang && lang !== "en") {
-    const r: any = await ai.run("@cf/meta/m2m100-1.2b" as any, { text, source_lang: lang, target_lang: "en" } as any).catch(() => null);
-    const t = String(r?.translated_text || "").trim();
-    if (t) return t.slice(0, 2000);
-  }
-  const r: any = await ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast" as any, {
-    messages: [{ role: "system", content: "Translate the user's message into natural English. Reply with the translation only, nothing else. If it is already English, reply with it unchanged." }, { role: "user", content: text }],
-    max_tokens: 600,
-  } as any).catch(() => null);
-  return String(r?.response || "").trim().slice(0, 2000);
+  return (await translate(ai, text, "en", lang && lang !== "en" ? lang : undefined)).text.slice(0, 2000);
 }
 
-// Chat and anything else on demand: translate a short text to English.
+// Chat and captions on demand: translate a short text into the viewer's language (English by default).
 app.post("/api/translate/:room", needRoom, async (c) => {
   if (!c.env.AI) return c.json({ error: "Translation is not switched on for Meet (Kayak AI is not connected). Tell your Kayak administrator.", code: "ai_off" }, 503);
   const cl = c.get("claims");
@@ -176,22 +194,14 @@ app.post("/api/translate/:room", needRoom, async (c) => {
   const b = await c.req.json<any>().catch(() => ({}));
   const text = str(b.text, 2000);
   if (!text) return c.json({ en: "", text: "" });
-  // Captions and chat into the viewer's own language (m2m100 covers 100 languages); English by default.
-  const to = typeof b.to === "string" && /^[a-z]{2,3}$/.test(b.to) ? b.to : "en";
-  if (to === "en") {
-    const en = await toEnglish(c.env.AI, text, str(b.from, 8) || undefined);
-    if (!en) return c.json({ en: "", text: "", to, error: "This could not be translated just now.", code: "ai_error" }, 502);
-    return c.json({ en, text: en, to });
+  const to = langCode(b.to) || "en";
+  const r = await translate(c.env.AI, text, to, langCode(b.from) || undefined);
+  if (!r.text) {
+    const why = aiProblem(r.error);
+    console.error("meet.translate failed", JSON.stringify({ to, code: why.code, error: String((r.error as any)?.message || r.error || "empty").slice(0, 300) }));
+    return c.json({ en: to === "en" ? "" : null, text: "", to, error: why.code === "ai_error" ? `This could not be translated into ${langName(to)} just now.` : why.message, code: why.code }, 502);
   }
-  let failure: any = null;
-  const r: any = await c.env.AI.run("@cf/meta/m2m100-1.2b" as any, { text, target_lang: to, ...(b.from ? { source_lang: str(b.from, 8) } : {}) } as any).catch((e: any) => { failure = e; return null; });
-  const out = String(r?.translated_text || "").trim().slice(0, 2000);
-  if (!out) {
-    const why = aiProblem(failure);
-    console.error("meet.translate failed", JSON.stringify({ to, code: why.code, error: String(failure?.message || failure || "empty").slice(0, 300) }));
-    return c.json({ en: null, text: "", to, error: why.code === "ai_error" ? "This could not be translated just now." : why.message, code: why.code }, 502);
-  }
-  return c.json({ en: null, text: out, to });
+  return c.json({ en: to === "en" ? r.text.slice(0, 2000) : null, text: r.text.slice(0, 2000), to });
 });
 
 // Whisper sometimes "hears" stock phrases in silence; drop them.
@@ -272,7 +282,7 @@ app.get("/api/notes/:room", needRoom, hostOnlyNotes, async (c) => {
   for (const r of results) if (r.lang) langs[r.lang] = (langs[r.lang] || 0) + 1;
   const lines = results.map((r: any, i: number) => [
     `[${String(i + 1).padStart(4, "0")}] ${r.at.replace("T", " ").replace(/\.\d+Z$/, "Z")}  ${r.speaker}${r.room ? `  (breakout: ${r.room})` : ""}`,
-    `       Language: ${LANG_NAMES[r.lang] || r.lang || "not detected"}${r.conf != null ? ` (confidence ${Math.round(r.conf * 100)}%)` : ""}`,
+    `       Language: ${r.lang ? langName(r.lang) : "not detected"}${r.conf != null ? ` (confidence ${Math.round(r.conf * 100)}%)` : ""}`,
     `       As spoken: ${r.text}`,
     ...(r.text_en && r.lang !== "en" ? [`       English:   ${r.text_en}`] : []),
   ].join("\n"));
@@ -287,7 +297,7 @@ app.get("/api/notes/:room", needRoom, hostOnlyNotes, async (c) => {
     `Started (UTC):  ${m?.started_at || "—"}`,
     `Ended (UTC):    ${m?.ended_at || "—"}`,
     `Lines:          ${results.length}`,
-    `Languages:      ${Object.entries(langs).sort((a, b) => b[1] - a[1]).map(([l, n]) => `${LANG_NAMES[l] || l} (${n})`).join(", ") || "—"}`,
+    `Languages:      ${Object.entries(langs).sort((a, b) => b[1] - a[1]).map(([l, n]) => `${langName(l)} (${n})`).join(", ") || "—"}`,
     `Exported (UTC): ${new Date().toISOString()}`,
     "",
     "How this was made: each speaker's microphone was transcribed by OpenAI Whisper (large-v3-turbo) on",
@@ -306,7 +316,6 @@ app.get("/api/notes/:room", needRoom, hostOnlyNotes, async (c) => {
   return new Response(out, { headers: { "Content-Type": "text/plain; charset=utf-8", "Content-Disposition": `attachment; filename="Notes.AI-${id}.txt"`, "X-Content-SHA256": hash, "Cache-Control": "no-store" } });
 });
 async function hostOnlyNotes(c: any, next: () => Promise<void>) { return c.get("claims").role === "host" ? next() : c.json({ error: "Only the host can export the Notes.AI record." }, 403); }
-const LANG_NAMES: Record<string, string> = { en: "English", hi: "Hindi", bn: "Bengali", mr: "Marathi", te: "Telugu", ta: "Tamil", gu: "Gujarati", ur: "Urdu", kn: "Kannada", ml: "Malayalam", pa: "Punjabi", as: "Assamese", ne: "Nepali", sd: "Sindhi", sa: "Sanskrit", si: "Sinhala", ar: "Arabic", fr: "French", de: "German", es: "Spanish", it: "Italian", pt: "Portuguese", nl: "Dutch", ru: "Russian", uk: "Ukrainian", pl: "Polish", tr: "Turkish", fa: "Persian", he: "Hebrew", el: "Greek", sv: "Swedish", da: "Danish", fi: "Finnish", no: "Norwegian", cs: "Czech", ro: "Romanian", hu: "Hungarian", ja: "Japanese", zh: "Chinese", ko: "Korean", id: "Indonesian", ms: "Malay", th: "Thai", vi: "Vietnamese", tl: "Filipino", sw: "Swahili", yo: "Yoruba" };
 
 // ---------------------------------------------------------------- recordings (Kayak's own R2 storage)
 const hostOnly = async (c: any, next: () => Promise<void>) => (c.get("claims").role === "host" ? next() : c.json({ error: "Only the host can record." }, 403));
@@ -318,36 +327,41 @@ app.post("/api/rec/:room/start", needRoom, hostOnly, async (c) => {
   const up = await c.env.REC.createMultipartUpload(key, { httpMetadata: { contentType: "video/webm" }, customMetadata: { room: cl.r, by: cl.n || "" } });
   await c.env.DB.prepare("INSERT INTO recordings (id, meeting_id, r2_key, upload_id, parts, by_name, started_at) VALUES (?,?,?,?,?,?,?)").bind(id, cl.r, key, up.uploadId, "[]", cl.n || "Host", new Date().toISOString()).run();
   await auditFull(c as any, c.env.DB, cl.e || null, "meet.recording_started", { room: cl.r, recording: id });
-  return c.json({ id });
+  return c.json({ id, partSize: REC_PART });
 });
 
+// Parts are exactly REC_PART bytes, except the last (sent with ?last=1), because storage only joins equal parts.
 app.put("/api/rec/:room/:id/:part", needRoom, hostOnly, async (c) => {
   const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ? AND status = 'recording'").bind(c.req.param("id"), c.req.param("room")).first<any>();
-  if (!r) return c.json({ error: "Recording not found." }, 404);
+  if (!r) return c.json({ error: "This recording is closed. Start a new one to keep recording.", code: "rec_closed" }, 404);
   const n = Number(c.req.param("part"));
-  if (!(n >= 1 && n <= 10000)) return c.json({ error: "Bad part." }, 400);
+  if (Number(c.req.header("Content-Length") || 0) > REC_PART + 1024) return c.json({ error: "Part too large." }, 413);
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 60 * 1024 * 1024) return c.json({ error: "Part too large." }, 413);
+  const no = partRefusal(n, body.byteLength, c.req.query("last") === "1");
+  if (no) return c.json({ error: no, code: "rec_part" }, body.byteLength > REC_PART ? 413 : 400);
   const up = c.env.REC.resumeMultipartUpload(r.r2_key, r.upload_id);
   const part = await up.uploadPart(n, body);
-  await c.env.DB.prepare("UPDATE recordings SET parts = json_insert(parts, '$[#]', json(?)), size = size + ? WHERE id = ?").bind(JSON.stringify(part), body.byteLength, r.id).run();
+  // A part sent again (a retry after a slow answer) replaces the first copy in the list. The host's page
+  // uploads one part at a time, so reading the list and writing it back cannot cross with another part.
+  const list = [...partsOf(r.parts).filter((x) => x.partNumber !== n), { partNumber: part.partNumber, etag: part.etag, size: body.byteLength }];
+  await c.env.DB.prepare("UPDATE recordings SET parts = ?, size = ?, last_part_at = ? WHERE id = ?")
+    .bind(JSON.stringify(list), list.reduce((a, x) => a + (x.size || 0), 0), new Date().toISOString(), r.id).run();
   return c.json({ ok: true });
 });
 
 app.post("/api/rec/:room/:id/finish", needRoom, hostOnly, async (c) => {
-  const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ? AND status = 'recording'").bind(c.req.param("id"), c.req.param("room")).first<any>();
+  const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ?").bind(c.req.param("id"), c.req.param("room")).first<any>();
   if (!r) return c.json({ error: "Recording not found." }, 404);
-  const parts = (JSON.parse(r.parts || "[]") as R2UploadedPart[]).sort((a, b) => a.partNumber - b.partNumber);
-  const up = c.env.REC.resumeMultipartUpload(r.r2_key, r.upload_id);
-  try { if (parts.length) await up.complete(parts); else await up.abort(); }
-  catch (e: any) {
-    // Kept as 'recording' so the upload is not lost; the reason goes to the host and the log.
-    console.error("meet.recording finish failed", JSON.stringify({ room: r.meeting_id, recording: r.id, parts: parts.length, sizes: parts.slice(0, 6).map((p: any) => p.size ?? null), error: String(e?.message || e).slice(0, 300) }));
-    await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_failed", { room: r.meeting_id, recording: r.id, parts: parts.length });
-    return c.json({ error: `The recording could not be saved (${parts.length} parts were uploaded, but storage refused to join them). This is a known fault with longer recordings; tell your Kayak administrator.`, code: "rec_finish" }, 500);
+  // Already closed for a host who was disconnected: what had been uploaded is saved.
+  if (r.status === "ready" || r.status === "empty") return c.json({ ok: true, status: r.status, already: true });
+  if (r.status !== "recording") return c.json({ error: "This recording could not be saved earlier; tell your Kayak administrator.", code: "rec_finish" }, 409);
+  const out = await finishRecording(c.env, r, "stopped");
+  if (out.status === "failed") {
+    await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_failed", { room: r.meeting_id, recording: r.id, parts: out.parts });
+    return c.json({ error: `The recording could not be saved (${out.parts} parts were uploaded, but storage refused to join them). Tell your Kayak administrator.`, code: "rec_finish" }, 500);
   }
-  await c.env.DB.prepare("UPDATE recordings SET status = ?, ended_at = ? WHERE id = ?").bind(parts.length ? "ready" : "empty", new Date().toISOString(), r.id).run();
-  return c.json({ ok: true });
+  await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_saved", { room: r.meeting_id, recording: r.id, parts: out.parts });
+  return c.json({ ok: true, status: out.status });
 });
 
 // ---------------------------------------------------------------- minutes (Workers AI) and feedback

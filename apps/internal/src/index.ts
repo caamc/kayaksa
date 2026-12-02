@@ -196,7 +196,10 @@ export default {
     // Kayak Meet housekeeping (meet.kayaksa.com has no cron of its own; the account allows five).
     if (env.MEET_DB) {
       await pruneSecurity(env.MEET_DB).catch(() => {});
-      await env.MEET_DB.prepare("DELETE FROM rate_limits").run().catch(() => {});
+      // Short rate-limit counters are cleared; today's count of wrong sign-in codes per email is kept, so the
+      // daily limit on guessing a code can't be reset by this job. Sessions past their expiry are removed.
+      await env.MEET_DB.prepare("DELETE FROM rate_limits WHERE key NOT LIKE 'codefail:%' OR window < ?").bind(Math.floor(Date.now() / 86_400_000)).run().catch(() => {});
+      await env.MEET_DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date().toISOString()).run().catch(() => {});
       await env.MEET_DB.prepare("UPDATE meetings SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE status = 'live' AND started_at < ?").bind(new Date().toISOString(), new Date(Date.now() - 12 * 3_600_000).toISOString()).run().catch(() => {});
     }
   },
