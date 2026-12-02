@@ -8,10 +8,23 @@
 // Text can carry a marker to make a model fail, so the failure paths can be tested:
 //   [m2m-down]   the translation model throws        [m2m-empty]  the translation model answers nothing
 //   [ai-down]    every text model throws
+//
+// Audio can carry a script, so a test decides what is "heard" (the same words twice, a slow answer, Hindi):
+// bytes that start with the line SIMULATED-SPEECH and then one line of JSON, {"say":"…","lang":"hi","wait":1500}.
+// That is not speech and no speech recognition runs on it.
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 let heard = 0; // spoken phrases transcribed so far (per run of the worker)
 const has = (text, marker) => String(text || "").includes(`[${marker}]`);
+const SCRIPT = "SIMULATED-SPEECH\n";
+/** The script at the start of the audio, if a test put one there. */
+function scripted(audio) {
+  try {
+    const head = typeof audio === "string" ? atob(audio.slice(0, 2400)) : String.fromCharCode(...Array.from(audio || []).slice(0, 1800));
+    if (!head.startsWith(SCRIPT)) return null;
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(head.slice(SCRIPT.length, head.indexOf("\n", SCRIPT.length)), (ch) => ch.charCodeAt(0))));
+  } catch { return null; }
+}
 
 export default class SimulatedAi extends WorkerEntrypoint {
   async fetch() { return new Response("Simulated Kayak AI for local tests. Not a model."); }
@@ -20,6 +33,11 @@ export default class SimulatedAi extends WorkerEntrypoint {
     const name = String(model);
     if (name.includes("whisper")) {
       if (input.task === "translate") return { text: "Hello, this is a test." };
+      const say = scripted(input.audio);
+      if (say) {
+        if (say.wait) await new Promise((r) => setTimeout(r, Math.min(Number(say.wait) || 0, 10_000)));
+        return { text: String(say.say || ""), transcription_info: { language: input.language || say.lang || "en", language_probability: 0.97 } };
+      }
       heard++;
       // Every fourth phrase is "heard" in Hindi, so the live translation to English is exercised too.
       if (heard % 4 === 0 && !input.language) return { text: "नमस्ते, यह एक परीक्षण है।", transcription_info: { language: "hi", language_probability: 0.93 } };
@@ -37,7 +55,11 @@ export default class SimulatedAi extends WorkerEntrypoint {
       if (has(user, "ai-down")) throw new Error("simulated: the language model is unavailable (503)");
       const into = system.match(/^Translate the user's message into natural ([^.]+)\./);
       if (into) return { response: `[writer>${into[1]}] ${user}` };
-      if (/meeting minutes/.test(system)) return { response: "## Summary\nSimulated minutes, written by the test stand-in for Kayak AI.\n\n## Decisions\n- None recorded.\n\n## Action items\n- None recorded.\n\n## Open questions\n- None recorded." };
+      if (/meeting minutes/.test(system)) {
+        // The lines it was handed are given back, so a test can compare the minutes' source with the transcript.
+        const given = user.includes("Transcript:\n") ? user.slice(user.indexOf("Transcript:\n") + 12).split("\n").filter(Boolean) : [];
+        return { response: `## Summary\nSimulated minutes, written by the test stand-in for Kayak AI.\n\n## Decisions\n- None recorded.\n\n## Action items\n- None recorded.\n\n## Open questions\n- None recorded.\n\n## Transcript lines the stand-in was given (${given.length})\n${given.map((l) => "> " + l).join("\n")}` };
+      }
       if (/summarise workplace conversations/.test(system)) return { response: "Simulated recap, written by the test stand-in for Kayak AI.\n\n**Decisions**\n- None recorded.\n\n**Action items**\n- None recorded." };
       if (/single word: ready/.test(user)) return { response: "ready" };
       return { response: "Simulated answer from the test stand-in for Kayak AI." };
