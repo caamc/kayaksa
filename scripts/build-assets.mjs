@@ -27,8 +27,9 @@ const vendor = {
   "purify.min.js": "node_modules/dompurify/dist/purify.min.js",
 };
 // Each site is given only the libraries its pages load. Meet loads one: the QR code on the
-// authenticator set-up page. (A library nobody loads is still served, and still has to be patched.)
-const uses = { internal: Object.keys(vendor), learn: Object.keys(vendor), meet: ["qrcode.js"] };
+// authenticator set-up page. Learn loads two: Markdown and the sanitiser that cleans its output.
+// (A library nobody loads is still served, and still has to be patched.)
+const uses = { internal: Object.keys(vendor), learn: ["marked.umd.js", "purify.min.js"], meet: ["qrcode.js"] };
 for (const app of ["internal", "learn", "meet"]) {
   const dir = join(root, "apps", app, "public/vendor");
   rmSync(dir, { recursive: true, force: true });
