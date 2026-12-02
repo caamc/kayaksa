@@ -26,10 +26,12 @@ protocol.registerSchemesAsPrivileged([{ scheme: G.UI_SCHEME, privileges: { stand
 const store = new Store();
 // Each Meet account lives in its own storage partition, so accounts never see each other's sign-in.
 const PART = () => { const a = store.get("activeAccount"); return a && a !== "main" && (store.get("accounts") || []).some((x) => x.id === a) ? `persist:kayakmeet-${a}` : "persist:kayakmeet"; };
-const ORIGIN = String(store.policy.server || process.env.KAYAK_MEET_URL || "https://meet.kayaksa.com").replace(/\/+$/, "");
+// The server the window shows. Installed: Kayak's own, or another Kayak address from the policy file.
+// Run from source (a developer, or test/runtime.js): KAYAK_MEET_URL may point at a local copy of Meet.
+const ORIGIN = G.chooseOrigin([store.policy.server, app.isPackaged ? null : process.env.KAYAK_MEET_URL], G.MEET, app.isPackaged);
 // Kayak staff sign in through Kayak Internal's password + two-factor page. The desktop app is Meet only:
 // it shows those sign-in steps and the hand-back to Meet, and nothing else from Kayak Internal.
-const SSO_ORIGIN = String(store.policy.sso || "https://internal.kayaksa.com").replace(/\/+$/, "");
+const SSO_ORIGIN = G.chooseOrigin([store.policy.sso], G.SSO, app.isPackaged);
 const SSO_PATHS = /^\/(login|setup|welcome|sso\/meet)\/?$/;
 const isMac = process.platform === "darwin";
 const isWin = process.platform === "win32";
@@ -100,20 +102,19 @@ function createWindow() {
     titleBarStyle: isMac ? "hiddenInset" : "hidden",
     trafficLightPosition: { x: 14, y: 14 },
     titleBarOverlay: isMac ? false : { color: "#0E2F3C", symbolColor: "#FFFFFF", height: 36 },
-    webPreferences: {
-      preload: asset("preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false,
-      webSecurity: true, spellcheck: store.get("spellcheck"), partition: PART(), backgroundThrottling: false,
-    },
+    webPreferences: { ...WEB, preload: asset("preload.js"), additionalArguments: [`--km-origin=${ORIGIN}`], spellcheck: store.get("spellcheck"), partition: PART(), backgroundThrottling: false },
   });
   const wc = win.webContents;
   wc.setUserAgent(`${wc.getUserAgent().replace(/Electron\/\S+\s?/, "")} KayakMeetDesktop/${app.getVersion()}`);
+  // New windows never open. A link to Meet or a sign-in step loads here; any other web link goes to the browser.
   wc.setWindowOpenHandler(({ url }) => { if (inApp(url)) { win.loadURL(url); } else openExternal(url); return { action: "deny" }; });
   wc.on("will-navigate", (e, url) => steer(e, url));
   wc.on("will-redirect", (e, url) => steer(e, url));
-  // Belt and braces: if a page still ends up on Kayak Internal outside the sign-in steps, return to Meet.
-  wc.on("did-navigate", (_e, url) => { if (isSsoOrigin(url) && !isSsoStep(url)) win.loadURL(`${ORIGIN}/app`); });
-  wc.on("did-fail-load", (_e, code, _desc, url, isMain) => { if (isMain && code !== -3 && !url.startsWith("file://")) win.loadFile(asset("offline.html"), { query: { back: url } }); });
-  wc.on("render-process-gone", () => win.loadFile(asset("offline.html"), { query: { back: `${ORIGIN}/app`, crashed: "1" } }));
+  // Belt and braces: if the window still ends up anywhere but Meet, a sign-in step or one of the app's
+  // own screens, it returns to Meet.
+  wc.on("did-navigate", (_e, url) => { if (!inApp(url) && !G.isUi(url)) win.loadURL(`${ORIGIN}/app`); });
+  wc.on("did-fail-load", (_e, code, _desc, url, isMain) => { if (isMain && code !== -3 && !G.isUi(url)) win.loadURL(G.uiUrl("offline.html", { back: String(url).slice(0, 2048) })); });
+  wc.on("render-process-gone", () => win.loadURL(G.uiUrl("offline.html", { back: `${ORIGIN}/app`, crashed: "1" })));
   win.on("page-title-updated", (e) => { if (isSsoOrigin(wc.getURL())) { e.preventDefault(); win.setTitle("Sign in · Meet by Kayak"); } });
   wc.on("did-finish-load", () => { if (isSsoStep(wc.getURL())) ssoChrome(wc); });
   win.once("ready-to-show", () => { if (!(store.get("startInBackground") && process.argv.includes("--hidden"))) win.show(); });
