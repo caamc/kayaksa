@@ -3,8 +3,8 @@
 import { createRequire } from "node:module";
 import fs from "node:fs"; import crypto from "node:crypto";
 const { chromium } = createRequire(import.meta.url)("playwright");
-const BASE = "http://localhost:8704", R = "abc-defg-hjk";
-const KEY = fs.readFileSync(new URL("../../apps/meet/.dev.vars", import.meta.url), "utf8").match(/MEET_SIGNING_KEY=(.*)/)[1].trim().replace(/^"|"$/g, "");
+const BASE = process.env.MEET_URL || "http://localhost:8704", R = "abc-defg-hjk";
+import { KEY } from "./lib/meet.mjs"; // this run's signing key (npm run e2e), or the one in apps/meet/.dev.vars
 const b64u = (b) => Buffer.from(b).toString("base64url");
 const tok = (c) => { const body = b64u(JSON.stringify(c)); return body + "." + crypto.createHmac("sha256", KEY).update(body).digest("base64url"); };
 const x = Date.now() + 3600e3;

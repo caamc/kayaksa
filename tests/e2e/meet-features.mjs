@@ -3,13 +3,14 @@
 import { createRequire } from "node:module";
 import fs from "node:fs"; import crypto from "node:crypto";
 const { chromium } = createRequire(import.meta.url)("playwright");
-const BASE = "http://localhost:8704", R = "abc-defg-hjk", SHOTS = process.argv[2] || "";
-const KEY = fs.readFileSync(new URL("../../apps/meet/.dev.vars", import.meta.url), "utf8").match(/MEET_SIGNING_KEY=(.*)/)[1].trim().replace(/^"|"$/g, "");
+const BASE = process.env.MEET_URL || "http://localhost:8704", R = "abc-defg-hjk", SHOTS = process.argv[2] || "";
+import { KEY } from "./lib/meet.mjs"; // this run's signing key (npm run e2e), or the one in apps/meet/.dev.vars
 const b64u = (b) => Buffer.from(b).toString("base64url");
 const tok = (c) => { const body = b64u(JSON.stringify(c)); return body + "." + crypto.createHmac("sha256", KEY).update(body).digest("base64url"); };
 const x = Date.now() + 3600e3;
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
-const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
+// The user agent is set for the whole browser, so audio worklets send it too (the site's firewall refuses "HeadlessChrome").
+const browser = await chromium.launch({ args: [`--user-agent=${UA}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + m); };
 const join = async (role, n, e) => {
   const c = await browser.newContext({ userAgent: UA, viewport: { width: 1280, height: 800 }, permissions: ["camera", "microphone"] });
@@ -80,15 +81,13 @@ await A.click("#pclose").catch(() => {});
 
 console.log("Voice changer and Kayak Avatar");
 await more(B, "Voice changer"); await B.locator(".menu button", { hasText: "Deeper" }).click();
-// Headless test browsers can't run audio worklets; real Chrome, Edge and Firefox can.
-const worklets = await B.evaluate(async () => { try { const ac = new AudioContext(); await ac.audioWorklet.addModule(URL.createObjectURL(new Blob(["registerProcessor('t',class extends AudioWorkletProcessor{process(){return true}})"], { type: "text/javascript" }))); return true; } catch { return false; } });
-if (worklets) {
-  await A.waitForFunction(() => /Voice changed/.test(document.querySelector("#grid").textContent), null, { timeout: 8000 }).catch(() => {});
-  ok(/Voice changed/.test(await A.textContent("#grid")), "everyone sees a 'Voice changed' badge");
-} else {
-  await B.waitForFunction(() => /isn't available/.test(document.querySelector(".kt-toasts")?.textContent || ""), null, { timeout: 5000 }).catch(() => {});
-  ok(/isn't available/.test(await B.textContent(".kt-toasts")) && !/Voice changed/.test(await A.textContent("#grid")), "where the browser can't change voices, it says so and no badge is shown (worklets unsupported in this test browser)");
-}
+await A.waitForFunction(() => /Voice changed/.test(document.querySelector("#grid").textContent), null, { timeout: 8000 }).catch(() => {});
+ok(/Voice changed/.test(await A.textContent("#grid")), "everyone sees a 'Voice changed' badge");
+// Where the voice changer can't be loaded (a strict network, an old browser), the person is told and no badge is shown.
+await D.route("**/assets/voice-worklet.js", (r) => r.abort());
+await more(D, "Voice changer"); await D.locator(".menu button", { hasText: "Deeper" }).click();
+await D.waitForFunction(() => /isn't available/.test(document.querySelector(".kt-toasts")?.textContent || ""), null, { timeout: 5000 }).catch(() => {});
+ok(/isn't available/.test(await D.textContent(".kt-toasts")) && (await A.evaluate(() => (document.querySelector("#grid").textContent.match(/Voice changed/g) || []).length)) === 1, "where the voice changer can't load, it says so and no badge is shown");
 await more(C, "Kayak Avatar"); await C.waitForSelector("#avon"); await C.click('[data-hair="1"]'); await C.check("#avon"); await C.waitForTimeout(1500);
 if (SHOTS) await C.screenshot({ path: SHOTS + "/avatar-editor.png" });
 await C.click("#avdone");
