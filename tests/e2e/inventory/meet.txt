@@ -1,0 +1,15 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+captions notice shown to everyone
+chat delivered
+feedback recorded
+guest admitted
+guest receives the host's video directly
+guest waits in lobby
+guest's mute shows on the host's screen
+host ends the meeting for everyone
+host joined
+host receives the guest's video directly
+invitation token removed from the address bar
+no sideways scroll on a phone
+raised hand shows
+tampered invitation is refused

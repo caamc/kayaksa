@@ -1,0 +1,87 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+Filipino is translated
+Kayak is alerted once, as a high-severity security event
+Settings no longer quotes the old language counts
+Telugu can be chosen as the language to read in
+Telugu, which the translation model does not know, goes to the language model instead
+a Kayak employee's email on the client form is pointed to Kayak Internal
+a call in progress is not listed as a meeting
+a call's room is kept as a call, and closed when the call is over
+a cancelled meeting can no longer be opened
+a cancelled meeting cannot be cancelled again, or changed back into one
+a code that was already used cannot be used again
+a correct sign-in clears the count of wrong codes
+a date that isn't one is refused
+a deleted message disappears from a colleague's open screen
+a file with a garbled name is refused politely
+a fresh single sign-on ticket signs the employee in
+a language that isn't on the list is ignored
+a language the translation model knows goes to the translation model
+a link that contains @ and a colleague's name still works as a link
+a meeting invitation cannot be used as a sign-in ticket
+a meeting is listed for the people invited to it, and not for someone whose email merely looks similar
+a meeting started with Meet now is listed while it is fresh
+a meeting that has been held cannot be cancelled afterwards: its record stays
+a message that was only reacted to is not marked as edited
+a mistyped invitation link is refused
+a new message appears
+a pin is announced on a colleague's open screen
+a recap of a conversation is written
+a scheduled meeting keeps valid invitee emails and gives the host a guest link
+a second person's reaction appears too, without reloading
+a ticket valid for longer than two minutes is refused
+a wrong authenticator code is refused at set-up
+after eight wrong codes in ten minutes, sign-in for that email waits ten minutes
+after signing out, the old session cookie no longer works
+after ten wrong codes in a day, sign-in for that email is paused until the next day
+an SVG is only ever served as a download, never shown as a page
+an archived conversation no longer accepts messages, and says why
+an edit appears on a colleague's open screen
+an email with no account gets exactly the same answers
+an unread badge appears for someone on another screen
+answering gives the room to join
+archive.zip: accepted
+call history shows declined, missed and ended calls
+changing the topic of an archived conversation does not bring it back
+checking for changes when nothing has changed returns nothing to redraw
+declining stops the ringing
+every failed sign-in, and the pause, is in the audit log
+finished calls do not appear under Meetings, upcoming or recent
+image.svg: accepted
+it can still be read
+macro.exe: refused
+no line in the calendar file is longer than the # bytes the standard allows
+no script errors
+only the host can cancel
+only the host can change a meeting
+page.html: refused
+people can read in # languages, including # Indian languages
+report.pdf: accepted
+script.js: refused
+set-up completes with the right code
+shortcut.lnk: refused
+sign-in never forwards to another site
+someone outside a conversation is not told whether it is archived
+taking a reaction back disappears from a colleague's open screen
+the calendar file is valid and escapes punctuation in the title
+the conversation is told about the change
+the first reaction appears on a colleague's open screen
+the host can change a meeting from its menu on the Meetings screen
+the host cancels
+the host changes the title, time and length; everyone's list shows the change
+the invitation link cannot be used a second time
+the invitation opens
+the meeting keeps its address when it is moved
+the next day the right code signs the client in, and the page goes to the workspace, never to another site
+the person called sees the call ringing
+the privacy notice must be accepted
+the room of a declined call can no longer be joined
+the same ticket cannot be used twice
+the session cookie is HttpOnly and SameSite=Lax
+when the translation model fails, the language model takes over
+when translation fails altogether it says so, instead of handing back the original as if translated
+while it is paused, even the right code is refused
+…and a real @mention next to it is still marked as a mention
+…and an edited message is marked as edited, even when it has reactions
+…and drops off the list after half a day
+…nor new tasks or meetings

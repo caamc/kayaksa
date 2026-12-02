@@ -1,0 +1,20 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+Room # (Meera) sees only herself
+Room # (Ria, Kabir) see only each other
+a banner tells people which room they're in
+a message to all rooms reaches everyone
+a typed answer is published to everyone
+an anonymous question reaches the host without a name
+an upvote is counted for everyone
+attendees see the question being answered live on stage
+chat stays inside its breakout room
+closing the rooms brings everyone back together
+everyone sees a 'Voice changed' badge
+everyone sees an 'Avatar' badge
+four people in the meeting
+no script errors
+only the host can export the record
+the host can join a breakout room
+the host exports the Notes.AI record with a SHA-# fingerprint
+the host in the main room no longer sees the people in rooms
+where the voice changer can't load, it says so and no badge is shown

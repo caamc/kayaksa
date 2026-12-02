@@ -1,0 +1,112 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+"shown in over # languages" is true of the language picker
+Meet Studio asks signed-out visitors to sign in
+Meet serves only the one browser library it uses
+an out-of-range video request is answered correctly
+cast: security headers are sent
+dark conversation: every control has a name a screen reader can say
+dark conversation: nothing is wider than the screen
+dark meetings: every control has a name a screen reader can say
+dark meetings: nothing is wider than the screen
+dark planner: every control has a name a screen reader can say
+dark planner: nothing is wider than the screen
+dark settings: every control has a name a screen reader can say
+dark settings: nothing is wider than the screen
+desk activity: every control has a name a screen reader can say
+desk activity: nothing is wider than the screen
+desk calls: every control has a name a screen reader can say
+desk calls: nothing is wider than the screen
+desk cast: every control has a name and every image a description
+desk cast: nothing is wider than the screen
+desk cast: one main heading and a language
+desk cast: opens, with no missing files
+desk conversation: every control has a name a screen reader can say
+desk conversation: nothing is wider than the screen
+desk download: every control has a name and every image a description
+desk download: nothing is wider than the screen
+desk download: one main heading and a language
+desk download: opens, with no missing files
+desk files: every control has a name a screen reader can say
+desk files: nothing is wider than the screen
+desk kayakers: every control has a name a screen reader can say
+desk kayakers: nothing is wider than the screen
+desk meetings: every control has a name a screen reader can say
+desk meetings: nothing is wider than the screen
+desk notifications: every control has a name a screen reader can say
+desk notifications: nothing is wider than the screen
+desk planner: every control has a name a screen reader can say
+desk planner: nothing is wider than the screen
+desk privacy: every control has a name a screen reader can say
+desk privacy: nothing is wider than the screen
+desk product: every control has a name and every image a description
+desk product: nothing is wider than the screen
+desk product: one main heading and a language
+desk product: opens, with no missing files
+desk profile: every control has a name a screen reader can say
+desk profile: nothing is wider than the screen
+desk settings: every control has a name a screen reader can say
+desk settings: nothing is wider than the screen
+desk sign-in: every control has a name and every image a description
+desk sign-in: nothing is wider than the screen
+desk sign-in: one main heading and a language
+desk sign-in: opens, with no missing files
+desk tasks: every control has a name a screen reader can say
+desk tasks: nothing is wider than the screen
+desk to-do: every control has a name a screen reader can say
+desk to-do: nothing is wider than the screen
+download: security headers are sent
+downloads only serve installer files from the mac and win folders
+no script errors on any screen
+phone activity: every control has a name a screen reader can say
+phone activity: nothing is wider than the screen
+phone calls: every control has a name a screen reader can say
+phone calls: nothing is wider than the screen
+phone cast: every control has a name and every image a description
+phone cast: nothing is wider than the screen
+phone cast: one main heading and a language
+phone cast: opens, with no missing files
+phone conversation: every control has a name a screen reader can say
+phone conversation: nothing is wider than the screen
+phone download: every control has a name and every image a description
+phone download: nothing is wider than the screen
+phone download: one main heading and a language
+phone download: opens, with no missing files
+phone files: every control has a name a screen reader can say
+phone files: nothing is wider than the screen
+phone kayakers: every control has a name a screen reader can say
+phone kayakers: nothing is wider than the screen
+phone meetings: every control has a name a screen reader can say
+phone meetings: nothing is wider than the screen
+phone notifications: every control has a name a screen reader can say
+phone notifications: nothing is wider than the screen
+phone planner: every control has a name a screen reader can say
+phone planner: nothing is wider than the screen
+phone privacy: every control has a name a screen reader can say
+phone privacy: nothing is wider than the screen
+phone product: every control has a name and every image a description
+phone product: nothing is wider than the screen
+phone product: one main heading and a language
+phone product: opens, with no missing files
+phone profile: every control has a name a screen reader can say
+phone profile: nothing is wider than the screen
+phone settings: every control has a name a screen reader can say
+phone settings: nothing is wider than the screen
+phone sign-in: every control has a name and every image a description
+phone sign-in: nothing is wider than the screen
+phone sign-in: one main heading and a language
+phone sign-in: opens, with no missing files
+phone tasks: every control has a name a screen reader can say
+phone tasks: nothing is wider than the screen
+phone to-do: every control has a name a screen reader can say
+phone to-do: nothing is wider than the screen
+product page: all # links and files on this site exist
+product videos answer byte-range requests
+product: security headers are sent
+robots.txt keeps the app private and the product page public
+self-test: fits the screen and every control has a name
+sign-in and app pages ask search engines not to index them
+sign-in: security headers are sent
+studio: fits the screen and every control has a name
+the Meetings screen lists meetings, and not the call that was declined
+the product page says what the encryption is (in transit), not more
+the self-test asks signed-out visitors to sign in
