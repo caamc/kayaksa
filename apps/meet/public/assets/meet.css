@@ -72,6 +72,11 @@ a.kb{text-decoration:none}
 .tile .flags{position:absolute;right:8px;top:8px;display:flex;gap:6px}
 .tile .flags span{background:#06171Ecc;padding:4px;display:grid;place-items:center}
 .tile .hand{font-size:1.2rem;background:#EE9B1E!important}
+/* The connection to this person, while it is being repaired or after repairs have stopped (the watchdog). */
+.tile .cx{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;gap:8px;justify-items:center;padding:8px 12px;border-radius:12px;background:#06171Ee6;font-size:.85rem;text-align:center;max-width:calc(100% - 16px);z-index:1}
+.tile .cx[hidden]{display:none}
+.tile .cx span{display:inline-flex;gap:8px;align-items:center;white-space:nowrap}
+.tile .cx .spinner{width:14px;height:14px}
 .q{display:inline-flex;gap:2px;align-items:flex-end;height:12px}.q i{width:3px;background:#5DB2AB;display:block}.q i:nth-child(1){height:4px}.q i:nth-child(2){height:8px}.q i:nth-child(3){height:12px}
 .q.fair i:nth-child(3){background:#ffffff33}.q.poor i:nth-child(2),.q.poor i:nth-child(3){background:#ffffff33}.q.poor i{background:#D9604A}
 .caps{position:absolute;left:50%;transform:translateX(-50%);bottom:18px;max-width:min(900px,92%);display:grid;gap:4px;pointer-events:none}
