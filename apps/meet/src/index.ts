@@ -16,7 +16,8 @@ import { ws, serveFile, mayJoin } from "./workspace";
 import { people, castPublic } from "./people";
 import { calApi, calPages } from "./calendar";
 import { gate as usageGate } from "./usage";
-import { REC_PART, partRefusal, partsOf, finishRecording } from "./recordings";
+import { REC_PART, REC_SLICE_MS, REC_MAX_HELD, partRefusal, partsOf, finishRecording, addCheckpoint, dropCheckpoints, recordingState, wrongType, sha256Hex } from "./recordings";
+import { containerOfMime, fileOf } from "../../../packages/core/src/recording";
 import { captionReceipt, RECEIPT_MS } from "./captions";
 import { translate, langCode, langName } from "./translate";
 type C = { Bindings: Env; Variables: { claims: MeetClaims; meeting: any } };
@@ -318,50 +319,89 @@ app.get("/api/notes/:room", needRoom, hostOnlyNotes, async (c) => {
 async function hostOnlyNotes(c: any, next: () => Promise<void>) { return c.get("claims").role === "host" ? next() : c.json({ error: "Only the host can export the Notes.AI record." }, 403); }
 
 // ---------------------------------------------------------------- recordings (Kayak's own R2 storage)
+// Only the host may start, feed, look at or close a recording, and only through its own meeting.
 const hostOnly = async (c: any, next: () => Promise<void>) => (c.get("claims").role === "host" ? next() : c.json({ error: "Only the host can record." }, 403));
+const REC_CLOSED = { error: "This recording is closed. Start a new one to keep recording.", code: "rec_closed" };
+const openRecording = (c: any) => c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ? AND status = 'recording'").bind(c.req.param("id"), c.req.param("room")).first();
 
+// The browser says which kind of video its recorder makes (WebM, or MP4 in Safari). The file is named for
+// that kind, and the first bytes that arrive must be that kind, so nothing is stored under a wrong name.
 app.post("/api/rec/:room/start", needRoom, hostOnly, async (c) => {
   const cl = c.get("claims");
+  const b = await c.req.json<any>().catch(() => ({}));
+  const mime = str(b?.mime, 100);
+  const kind = containerOfMime(mime);
+  if (mime && !kind) return c.json({ error: "This browser records in a format Meet by Kayak can't keep. Use a current version of Chrome, Edge, Firefox or Safari.", code: "rec_type" }, 400);
   const id = crypto.randomUUID();
-  const key = `recordings/${cl.r}/${new Date().toISOString().replace(/[:.]/g, "-")}.webm`;
-  const up = await c.env.REC.createMultipartUpload(key, { httpMetadata: { contentType: "video/webm" }, customMetadata: { room: cl.r, by: cl.n || "" } });
-  await c.env.DB.prepare("INSERT INTO recordings (id, meeting_id, r2_key, upload_id, parts, by_name, started_at) VALUES (?,?,?,?,?,?,?)").bind(id, cl.r, key, up.uploadId, "[]", cl.n || "Host", new Date().toISOString()).run();
-  await auditFull(c as any, c.env.DB, cl.e || null, "meet.recording_started", { room: cl.r, recording: id });
-  return c.json({ id, partSize: REC_PART });
+  const file = fileOf(kind || "webm"); // a page loaded before this change records WebM and says nothing
+  const key = `recordings/${cl.r}/${new Date().toISOString().replace(/[:.]/g, "-")}.${file.ext}`;
+  const up = await c.env.REC.createMultipartUpload(key, { httpMetadata: { contentType: file.type }, customMetadata: { room: cl.r, by: cl.n || "" } });
+  await c.env.DB.prepare("INSERT INTO recordings (id, meeting_id, r2_key, upload_id, parts, by_name, started_at, mime) VALUES (?,?,?,?,?,?,?,?)").bind(id, cl.r, key, up.uploadId, "[]", cl.n || "Host", new Date().toISOString(), mime || null).run();
+  await auditFull(c as any, c.env.DB, cl.e || null, "meet.recording_started", { room: cl.r, recording: id, type: mime || null });
+  return c.json({ id, partSize: REC_PART, sliceMs: REC_SLICE_MS, maxHeld: REC_MAX_HELD, checkpoints: true });
 });
 
 // Parts are exactly REC_PART bytes, except the last (sent with ?last=1), because storage only joins equal parts.
 app.put("/api/rec/:room/:id/:part", needRoom, hostOnly, async (c) => {
-  const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ? AND status = 'recording'").bind(c.req.param("id"), c.req.param("room")).first<any>();
-  if (!r) return c.json({ error: "This recording is closed. Start a new one to keep recording.", code: "rec_closed" }, 404);
+  const r = await openRecording(c);
+  if (!r) return c.json(REC_CLOSED, 404);
   const n = Number(c.req.param("part"));
   if (Number(c.req.header("Content-Length") || 0) > REC_PART + 1024) return c.json({ error: "Part too large." }, 413);
   const body = await c.req.arrayBuffer();
-  const no = partRefusal(n, body.byteLength, c.req.query("last") === "1");
+  const last = c.req.query("last") === "1";
+  const no = partRefusal(n, body.byteLength, last);
   if (no) return c.json({ error: no, code: "rec_part" }, body.byteLength > REC_PART ? 413 : 400);
+  // The browser sends the SHA-256 of what it meant to send. A part that arrived damaged is asked for again.
+  const sum = await sha256Hex(body), said = c.req.header("X-Rec-Sha256");
+  if (said && said !== sum) return c.json({ error: "A part of the recording did not arrive intact. It is being sent again.", code: "rec_sum" }, 400);
+  const bad = wrongType(r, n, 0, body);
+  if (bad) return c.json({ error: bad, code: "rec_type" }, 400);
   const up = c.env.REC.resumeMultipartUpload(r.r2_key, r.upload_id);
   const part = await up.uploadPart(n, body);
   // A part sent again (a retry after a slow answer) replaces the first copy in the list. The host's page
   // uploads one part at a time, so reading the list and writing it back cannot cross with another part.
-  const list = [...partsOf(r.parts).filter((x) => x.partNumber !== n), { partNumber: part.partNumber, etag: part.etag, size: body.byteLength }];
+  const list = [...partsOf(r.parts).filter((x) => x.partNumber !== n), { partNumber: part.partNumber, etag: part.etag, size: body.byteLength, sha256: sum, ...(last ? { last: true } : {}) }];
   await c.env.DB.prepare("UPDATE recordings SET parts = ?, size = ?, last_part_at = ? WHERE id = ?")
     .bind(JSON.stringify(list), list.reduce((a, x) => a + (x.size || 0), 0), new Date().toISOString(), r.id).run();
+  // The part is stored whole, so the checkpoints that were covering it can go.
+  await dropCheckpoints(c.env, r.id, n).catch((e) => console.error("meet.recording checkpoints not dropped", String(e?.message || e).slice(0, 200)));
   return c.json({ ok: true });
+});
+
+// A checkpoint: bytes of a part the browser is still filling, from byte :pos of part :part, with their SHA-256.
+app.put("/api/rec/:room/:id/tail/:part/:pos", needRoom, hostOnly, async (c) => {
+  const r = await openRecording(c);
+  if (!r) return c.json(REC_CLOSED, 404);
+  if (Number(c.req.header("Content-Length") || 0) > REC_PART + 1024) return c.json({ error: "Checkpoint too large." }, 413);
+  const out = await addCheckpoint(c.env, r, Number(c.req.param("part")), Number(c.req.param("pos")), await c.req.arrayBuffer(), c.req.header("X-Rec-Sha256") || "");
+  if ("ok" in out) return c.json(out);
+  const { status, ...why } = out;
+  return c.json(why, status);
+});
+
+// What the server holds, so a page that lost touch can carry on from there instead of starting again.
+app.get("/api/rec/:room/:id/state", needRoom, hostOnly, async (c) => {
+  const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ?").bind(c.req.param("id"), c.req.param("room")).first<any>();
+  if (!r) return c.json({ error: "Recording not found." }, 404);
+  const at = r.status === "recording" ? await recordingState(c.env, r) : { next: 0, held: r.size };
+  return c.json({ status: r.status, ...at, size: r.size, idleMs: Math.max(0, Date.now() - (Date.parse(r.last_part_at || r.started_at) || 0)), complete: r.complete == null ? null : !!r.complete, how: r.ended_how || null, container: r.container || null });
 });
 
 app.post("/api/rec/:room/:id/finish", needRoom, hostOnly, async (c) => {
   const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ?").bind(c.req.param("id"), c.req.param("room")).first<any>();
   if (!r) return c.json({ error: "Recording not found." }, 404);
-  // Already closed for a host who was disconnected: what had been uploaded is saved.
-  if (r.status === "ready" || r.status === "empty") return c.json({ ok: true, status: r.status, already: true });
+  // Already closed, by an earlier request or for a host who was disconnected: what had been uploaded is saved.
+  if (r.status === "ready" || r.status === "empty") return c.json({ ok: true, status: r.status, already: true, size: r.size, complete: !!r.complete, how: r.ended_how || null, container: r.container || null, checksum: r.checksum || null });
   if (r.status !== "recording") return c.json({ error: "This recording could not be saved earlier; tell your Kayak administrator.", code: "rec_finish" }, 409);
-  const out = await finishRecording(c.env, r, "stopped");
+  const b = await c.req.json<any>().catch(() => ({}));
+  const out = await finishRecording(c.env, r, "stopped", { bytes: Number.isInteger(b?.bytes) ? b.bytes : undefined });
+  if (out.status === "busy") return c.json({ error: "This recording is being closed. Ask again in a moment.", code: "rec_busy" }, 409);
   if (out.status === "failed") {
-    await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_failed", { room: r.meeting_id, recording: r.id, parts: out.parts });
-    return c.json({ error: `The recording could not be saved (${out.parts} parts were uploaded, but storage refused to join them). Tell your Kayak administrator.`, code: "rec_finish" }, 500);
+    await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_failed", { room: r.meeting_id, recording: r.id, parts: out.parts, why: out.error || null });
+    return c.json({ error: out.notVideo ? "The recording could not be saved: what was uploaded is not a WebM or MP4 video. Tell your Kayak administrator." : `The recording could not be saved (${out.parts} parts were uploaded, but storage refused to join them). Tell your Kayak administrator.`, code: "rec_finish" }, 500);
   }
-  await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_saved", { room: r.meeting_id, recording: r.id, parts: out.parts });
-  return c.json({ ok: true, status: out.status });
+  await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_saved", { room: r.meeting_id, recording: r.id, parts: out.parts, complete: !!out.complete, fromCheckpoints: out.tailBytes || 0, type: out.container || null });
+  return c.json({ ok: true, status: out.status, size: out.size || 0, complete: !!out.complete, how: out.how, container: out.container || null, checksum: out.checksum || null, fromCheckpoints: out.tailBytes || 0 });
 });
 
 // ---------------------------------------------------------------- minutes (Workers AI) and feedback

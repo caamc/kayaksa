@@ -27,7 +27,7 @@ interface RecEnv { DB: D1Database; REC: R2Bucket }
 export interface Part { partNumber: number; etag: string; size?: number; sha256?: string; last?: boolean; built?: boolean }
 /** One checkpoint: `len` bytes of part `part`, starting at byte `pos` of that part. */
 export interface Piece { part: number; pos: number; len: number; sha256: string; key: string }
-export interface Finished { status: "ready" | "empty" | "failed" | "busy"; parts: number; size?: number; how?: "stopped" | "server"; complete?: boolean; tailBytes?: number; container?: Container | ""; checksum?: string; note?: string; error?: string }
+export interface Finished { status: "ready" | "empty" | "failed" | "busy"; parts: number; size?: number; how?: "stopped" | "server"; complete?: boolean; tailBytes?: number; container?: Container | ""; checksum?: string; note?: string; error?: string; notVideo?: boolean }
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 export const sha256Hex = async (b: ArrayBuffer | Uint8Array) => hex(await crypto.subtle.digest("SHA-256", b));
@@ -120,6 +120,8 @@ export function heldOf(parts: Part[], pieces: Piece[]): { next: number; held: nu
   const first = reachOf(tailRun(pieces, stored + 1));
   return { next: stored + 1, held: stored * REC_PART + first + (first === REC_PART ? reachOf(tailRun(pieces, stored + 2)) : 0) };
 }
+
+export const recordingState = async (env: RecEnv, r: { id: string; parts: string }) => heldOf(partsOf(r.parts), await piecesOf(env, r.id));
 
 type Refusal = { status: 400 | 409 | 413; code: string; error: string; next?: number; held?: number };
 /**
@@ -250,7 +252,7 @@ export async function finishRecording(env: RecEnv, r: { id: string; meeting_id: 
       note = [note, "the stored file is neither WebM nor MP4"].filter(Boolean).join("; ");
       await close("failed", { container, checksum, complete });
       console.error("meet.recording is not a video", JSON.stringify({ room: row.meeting_id, recording: row.id, how, parts: parts.length }));
-      return { status: "failed", parts: parts.length, size: held(), how: by, note, error: "the stored file is neither WebM nor MP4" };
+      return { status: "failed", parts: parts.length, size: held(), how: by, note, error: "the stored file is neither WebM nor MP4", notVideo: true };
     }
     const named = containerOfMime(row.mime) || "webm"; // a page from before this check always called its file WebM
     if (container !== named) note = [note, `stored under a ${fileOf(named).label} name, but the file is ${fileOf(container).label}; it is downloaded as ${fileOf(container).label}`].filter(Boolean).join("; ");
