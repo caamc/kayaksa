@@ -145,11 +145,13 @@ ok(count(t, old.text) === 1 && shown(host, old.text) === 1, "its line is taken o
 console.log("The meeting room loses what it held in memory");
 const before = await hear(ria, "Said just before the room went quiet.", { st: S1, seq: 20 });
 say(ria, before); pieces++; await sleep(500);
+const lines = (list, ...texts) => texts.map((x) => count(list, x)).join(" and ");
+ok(count(rows(R), before.text) === 1, "(a line is written, once, just before the room goes quiet)");
 note("nothing is sent to the meeting room for 20 seconds; the local runtime puts an idle room object to sleep after about 10 and drops its memory");
 await sleep(20_000);
 say(ria, before); say(ria, old); say(tab, before); await sleep(600);
 t = rows(R);
-ok(count(t, before.text) === 1 && count(t, old.text) === 1 && shown(host, before.text) === 1 && shown(host, old.text) === 1, "a receipt handed in again after the room object has been idle long enough to be put to sleep changes nothing");
+ok(count(t, before.text) === 1 && count(t, old.text) === 1 && shown(host, before.text) === 1 && shown(host, old.text) === 1, `a receipt handed in again after the room object has been idle long enough to be put to sleep changes nothing (lines for the two receipts tried: ${lines(t, before.text, old.text)})`);
 // Everyone leaves: the meeting ends and the room clears what belonged to that sitting. Then people come back.
 for (const p of [host, ria, tab, dev]) p.close();
 for (let i = 0; i < 10 && sql(`SELECT status FROM meetings WHERE id = '${R}'`)[0]?.status !== "ended"; i++) await sleep(500);
@@ -159,7 +161,7 @@ say(ria, before); say(ria, old);
 const after = await hear(ria, "Said after everyone came back.", { st: S1, seq: 21 });
 say(ria, after); pieces++; await sleep(600);
 t = rows(R);
-ok(count(t, before.text) === 1 && count(t, old.text) === 1 && shown(host, before.text) === 0 && shown(host, old.text) === 0, "a receipt handed in again after everyone left and came back changes nothing");
+ok(count(t, before.text) === 1 && count(t, old.text) === 1 && shown(host, before.text) === 0 && shown(host, old.text) === 0, `a receipt handed in again after everyone left and came back changes nothing (lines for the two receipts tried: ${lines(t, before.text, old.text)})`);
 ok(count(t, after.text) === 1 && shown(host, after.text) === 1, "…and new speech is still taken");
 
 console.log("What reads the transcript: the record, the minutes, a person's copy of their data");
