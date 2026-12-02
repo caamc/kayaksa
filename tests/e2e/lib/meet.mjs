@@ -148,11 +148,13 @@ export function socket(room, token, { name = "", rejoin = "" } = {}) {
   return ws;
 }
 
-/** Adds a meeting straight to the local database and returns its address. */
-export function newMeeting(kind = "meeting", lobby = 0, title = `QC ${kind}`) {
+/** Adds a meeting straight to the local database and returns its address. It is an open meeting unless a
+ *  suite asks otherwise: most suites test the room, not who may enter it, and sign people in with whatever
+ *  link suits the check. A check about who may join passes the class it is about. */
+export function newMeeting(kind = "meeting", lobby = 0, title = `QC ${kind}`, access = "open") {
   const part = (n) => Array.from(crypto.randomBytes(n), (b) => "abcdefghjkmnpqrstuvwxyz"[b % 23]).join("");
   const id = `${part(3)}-${part(4)}-${part(3)}`;
-  sql(`INSERT INTO meetings (id,title,kind,host_email,host_name,duration_min,lobby,invitees,status,created_by,created_at) VALUES ('${id}','${title.replace(/'/g, "''")}','${kind}','anuj@kayaksa.com','Anuj Agarwal',30,${lobby ? 1 : 0},'[]','scheduled','qc','${new Date().toISOString()}')`);
+  sql(`INSERT INTO meetings (id,title,kind,host_email,host_name,duration_min,lobby,invitees,status,created_by,created_at,access) VALUES ('${id}','${title.replace(/'/g, "''")}','${kind}','anuj@kayaksa.com','Anuj Agarwal',30,${lobby ? 1 : 0},'[]','scheduled','qc','${new Date().toISOString()}','${access}')`);
   return id;
 }
 /** A file in the worker's local storage (recordings, photos), or null when it isn't there. */

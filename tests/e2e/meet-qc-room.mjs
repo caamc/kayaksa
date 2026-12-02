@@ -160,7 +160,7 @@ console.log("Opening a meeting you can't join says why");
   const E = await employee(browser, "Anuj Agarwal", "anuj@kayaksa.com", { errs });
   const ch = (await api(E, "/api/ws/channels", "POST", { name: "Gamma engagement " + Date.now().toString(36), private: true })).j.id;
   const c = await client(browser, E, ch, "Meera Nair", `meera.${Date.now().toString(36)}@gamma.example`, "Gamma", { errs });
-  const R = newMeeting("meeting", 0);
+  const R = newMeeting("meeting", 0, "QC meeting", "private"); // a private meeting: the one class where "not invited" is the answer
   const said = async (p, path) => { await p.goto(`${BASE}/${path}`); await sleep(2500); return p.evaluate(() => document.body.innerText.replace(/\s+/g, " ").slice(0, 300)); };
   let t = await said(c.page, R);
   ok(/hasn't been shared with you/.test(t) && !/Sign in to join/.test(t), "someone signed in but not invited is told the meeting hasn't been shared with them (not to sign in)");
