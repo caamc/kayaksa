@@ -13,7 +13,7 @@ import { seal, unseal, randomToken, sha256hex } from "../../../packages/core/src
 import { signMeet, newRoomId } from "../../../packages/core/src/meettoken";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
 import { auditFull } from "../../../packages/core/src/shield";
-import { needMember, employeeOnly, issueInvite, resetClient, now, type Member } from "./auth";
+import { needMember, employeeOnly, issueInvite, resetClient, signinForget, now, type Member } from "./auth";
 import type { Env } from "./env";
 import { pushMeeting, removeMeeting, syncMember } from "./calendar";
 import { read as readUsage, view as usageView } from "./usage";
@@ -828,6 +828,7 @@ ws.post("/people/:id/disable", employeeOnly, async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE members SET status = 'disabled', invite_hash = NULL WHERE id = ?").bind(t.id),
     c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(t.id),
+    ...signinForget(c.env.DB, t.id, t.email), // their known browsers and emailed sign-in links go too
   ]);
   await auditFull(c as any, c.env.DB, m.id, "meet.ws.client.disabled", { client: t.id });
   return c.json({ ok: true });
@@ -843,12 +844,13 @@ ws.patch("/me", async (c) => {
 // Right of access (DPDP Act s.11; GDPR Art. 15 and 20): a copy of what Meet holds about you.
 // Everything tied to the account is here: the profile and photo, settings, what you wrote and shared,
 // tasks and to-dos, meetings, calls, what was transcribed of your speech, the calendar connection (never
-// its sign-in tokens), your notifications and the security log of your sign-ins and actions.
+// its sign-in tokens), your notifications, the browsers you have signed in from (when, never their tokens)
+// and the security log of your sign-ins and actions.
 ws.get("/me/export", async (c) => {
   const m = me(c);
   const D = c.env.DB;
   const attended = "SELECT meeting_id FROM attendance WHERE email = ?";
-  const [prof, msgs, tasks, files, att, todos, cal, act, saved, calls, said, fb, mts, sec] = await D.batch<any>([
+  const [prof, msgs, tasks, files, att, todos, cal, act, saved, calls, said, fb, mts, sec, devs] = await D.batch<any>([
     D.prepare("SELECT id, email, name, org, kind, status, lang, notice_version, created_at, last_seen, title, dept, phone, location, pronouns, bio, tz, links, avatar_key, presence, presence_until, status_text, status_emoji, status_until, ooo_until, ooo_note, prefs FROM members WHERE id = ?").bind(m.id),
     D.prepare("SELECT x.id, ch.name channel, x.body, x.created_at, x.edited_at FROM messages x JOIN channels ch ON ch.id = x.channel_id WHERE x.member_id = ? AND x.deleted = 0 ORDER BY x.id").bind(m.id),
     D.prepare("SELECT title, status, due, created_at FROM tasks WHERE assignee = ? OR created_by = ?").bind(m.id, m.id),
@@ -863,6 +865,7 @@ ws.get("/me/export", async (c) => {
     D.prepare(`SELECT meeting_id, overall, audio, video, ease, issues, comment, at FROM feedback WHERE name = ?2 AND meeting_id IN (${attended}1)`).bind(m.email, m.name),
     D.prepare("SELECT id, title, kind, starts_at, status, host_email = ?1 i_host FROM meetings WHERE kind != 'call' AND (host_email = ?1 OR EXISTS (SELECT 1 FROM json_each(COALESCE(invitees, '[]')) WHERE value = ?1)) ORDER BY created_at").bind(m.email),
     D.prepare("SELECT at, action, ip, ua FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 2000").bind(m.id),
+    D.prepare("SELECT created_at first_signed_in, last_used last_signed_in, expires_at remembered_until FROM signin_devices WHERE member_id = ? ORDER BY last_used DESC").bind(m.id),
   ]);
   const p = prof.results[0] || {};
   const parse = (v: unknown, d: unknown) => { try { return v ? JSON.parse(String(v)) : d; } catch { return d; } };
@@ -875,14 +878,14 @@ ws.get("/me/export", async (c) => {
     messages: msgs.results, tasks: tasks.results, files: files.results, to_dos: todos.results,
     meetings: mts.results, meetings_attended: att.results, calls: calls.results,
     transcribed_speech: said.results, meeting_feedback: fb.results.map((f: any) => ({ ...f, issues: parse(f.issues, []) })),
-    calendar_connections: cal.results, saved_messages: saved.results, notifications: act.results, security_log: sec.results,
+    calendar_connections: cal.results, saved_messages: saved.results, notifications: act.results, known_browsers: devs.results, security_log: sec.results,
   }, null, 2), {
     headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="meet-by-kayak-my-data.json"` },
   });
 });
 // Right to erasure for clients (DPDP Act s.12; GDPR Art. 17). Employees' accounts follow Kayak Internal.
 // Erased at once: the account and everything that identifies the person or belongs only to them - name,
-// email, organisation, sign-in secret, profile details and photo, settings, private to-dos, saved-message
+// email, organisation, sign-in secret and known browsers, profile details and photo, settings, private to-dos, saved-message
 // list, notifications, calendar connection and its sign-in tokens, and their name wherever Meet itself
 // wrote it (who joined or was added, attendance, speaker labels, call titles, feedback).
 // Kept, under "Former participant": what the person wrote or shared in conversations with Kayak, because it
@@ -924,7 +927,7 @@ ws.post("/me/erase", async (c) => {
       presence = 'auto', presence_until = NULL, status_text = NULL, status_emoji = NULL, status_until = NULL, ooo_until = NULL, ooo_note = NULL, prefs = NULL,
       lang = 'en', last_seen = NULL, status = 'disabled' WHERE id = ?`).bind(anon, m.id),
     D.prepare("DELETE FROM sessions WHERE user_id = ?").bind(m.id),
-    D.prepare("DELETE FROM rate_limits WHERE key IN (?, ?)").bind(`login:${m.email}`, `codefail:${m.email}`),
+    ...signinForget(D, m.id, m.email), // known browsers, emailed sign-in links and counts of wrong codes
   ]);
   await auditFull(c as any, D, null, "meet.ws.erased", { member: m.id, lines: renamed.length });
   return c.json({ ok: true });

@@ -41,7 +41,8 @@ export async function sendMail(env: MailEnv, to: string | string[], subject: str
   const seen = new Set<string>();
   const list = parts.filter((x) => { const k = x.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
   if (!list.length) return { sent: false, error: "No recipient addresses." };
-  const r = await fetch("https://api.resend.com/emails", {
+  // MAIL_API_URL replaces the provider's address. It is not set in production; the tests point it at a local stand-in.
+  const r = await fetch((env as MailEnv & { MAIL_API_URL?: string }).MAIL_API_URL || "https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({ from: env.MAIL_FROM || "Kayak Strategic Advisors <no-reply@kayaksa.com>", to: list, subject, html }),

@@ -10,6 +10,9 @@ export interface Env {
   TURN_KEY_API_TOKEN?: string;
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
+  // Where email is handed over. Not set in production (Resend's own address is used); the test runner
+  // points it at a local stand-in so the real sending code can be exercised.
+  MAIL_API_URL?: string;
   // Town halls on Cloudflare Realtime (SFU). Set by the "Set up Cloudflare Realtime" workflow.
   CF_REALTIME_APP_ID?: string;
   CF_REALTIME_APP_SECRET?: string;

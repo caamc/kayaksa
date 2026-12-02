@@ -9,7 +9,8 @@
 // Every run starts clean: a new local database (all migrations applied, then the two seeded meetings the
 // suites use), empty local storage, and a signing key made up for this run. Nothing here reads a real
 // key, talks to production or deploys anything. Kayak AI is a stand-in (lib/mock-ai.mjs): captions,
-// translation and minutes are exercised, but not the real models.
+// translation and minutes are exercised, but not the real models. Email is a stand-in too
+// (lib/mock-mail.mjs): Meet's own sending code runs, and hands each email to a local server.
 //
 // The worker's settings are taken from apps/meet/wrangler.jsonc itself (with the production route removed),
 // so a binding added there is also there in the tests.
@@ -18,6 +19,7 @@ import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import crypto from "node:crypto";
+import { startMail } from "./lib/mock-mail.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MEET = join(ROOT, "apps/meet");
@@ -36,6 +38,7 @@ const SUITES = [
   ["meet-qc-recording", "recordings are saved: long ones, on ending the meeting, when the host's tab goes"],
   ["meet-qc-room", "reconnecting, removal, Q&A privacy, captions and the transcript, floods, error screens, phones"],
   ["meet-qc-privacy", "what one client can see of another; downloading and erasing your own data"],
+  ["meet-qc-signin", "wrong sign-in codes: growing waits, known browsers, the emailed link, no lock-out, no flooding"],
   ["meet-qc-workspace", "live updates, archived conversations, links, translation, changing a meeting, calls, sign-in"],
   ["meet-qc-tour", "every screen on a computer and a phone: fits, named controls, no missing files, honest claims"],
 ];
@@ -93,6 +96,8 @@ cfg.vars = {
   CF_REALTIME_APP_ID: "local-test-app", CF_REALTIME_APP_SECRET: "local-test-secret",
   // A recording whose host has gone is closed after 4 seconds instead of 150, so the suites don't wait minutes.
   REC_SALVAGE_MS: "4000",
+  // Email goes to the local stand-in, not to the provider. The key is made up; the stand-in only checks one is sent.
+  RESEND_API_KEY: "local-test-key", MAIL_API_URL: `http://127.0.0.1:${PORT + 1700}/emails`,
 };
 const CONFIG = join(RUN, "meet.wrangler.json"), AI_CONFIG = join(RUN, "ai.wrangler.json");
 writeFileSync(CONFIG, JSON.stringify(cfg, null, 1));
@@ -112,6 +117,8 @@ d1("execute", "kayaksa-meet", "--file", join(RUN, "seed.sql"));
 console.log(`  ${count} migrations applied; 2 meetings seeded.`);
 
 // ---------------------------------------------------------------- the worker
+const MAIL = `http://127.0.0.1:${PORT + 1700}`;
+await startMail(PORT + 1700); // closed until a suite opens it, so no email goes out in the other suites
 const log = join(RUN, "worker.log");
 const server = spawn(wrangler, ["dev", "-c", CONFIG, "-c", AI_CONFIG, "--port", String(PORT), "--inspector-port", String(PORT + 1600), "--persist-to", STATE, "--log-level", "info"],
   { cwd: MEET, detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
@@ -127,10 +134,10 @@ const up = async () => { try { return (await fetch(`${BASE}/healthz`, { headers:
 let ready = false;
 for (let i = 0; i < 90 && !ready; i++) { if (server.exitCode !== null) break; ready = await up(); if (!ready) await new Promise((r) => setTimeout(r, 1000)); }
 if (!ready) { flush(); console.error(`The Meet worker did not start on ${BASE}. See ${log}\n${serverLog.slice(-1500)}`); stop(); process.exit(1); }
-console.log(`Meet worker ready on ${BASE} (Kayak AI: simulated).\n`);
+console.log(`Meet worker ready on ${BASE} (Kayak AI: simulated; email: simulated).\n`);
 
 // ---------------------------------------------------------------- the suites
-const env = { ...process.env, MEET_URL: BASE, MEET_KEY: KEY, MEET_CONFIG: CONFIG, MEET_STATE: STATE, SHOTS };
+const env = { ...process.env, MEET_URL: BASE, MEET_KEY: KEY, MEET_CONFIG: CONFIG, MEET_STATE: STATE, MEET_MAIL: MAIL, SHOTS };
 const results = [];
 for (const [name] of suites) {
   const file = join(ROOT, "tests/e2e", `${name}.mjs`);
