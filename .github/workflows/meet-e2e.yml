@@ -1,0 +1,67 @@
+# Meet by Kayak end-to-end suites. Advisory: this check informs, it does not block.
+#
+# Starts a fresh local copy of the Meet worker (new database, all migrations, a signing key made up for
+# the run) and runs every Meet suite against it in a headless browser: `npm run e2e`.
+# Kayak AI is a test stand-in. No secrets are used, nothing talks to production and nothing is deployed.
+#
+# It is separate from the qcqt gate on purpose. Once it has proved steady on GitHub's machines it can be
+# made a required check in branch protection (repository admin), or added to .qcqt/policy.json.
+name: meet-e2e
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "apps/meet/**"
+      - "packages/core/**"
+      - "tests/e2e/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/meet-e2e.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: meet-e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  suites:
+    name: meet-e2e (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+      - name: Build the shared brand files and browser libraries
+        run: npm run build
+      - name: Run the Meet suites
+        run: npm run e2e
+      - name: Summary
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs"), f = "tests/e2e/out/run/results.json";
+            if (!fs.existsSync(f)) { console.log("The run did not get as far as producing results. See the log of the step above."); process.exit(0); }
+            const r = JSON.parse(fs.readFileSync(f, "utf8"));
+            console.log("| Suite | Outcome | Passed | Failed | Seconds |\n|---|---|---:|---:|---:|");
+            for (const s of r.suites) console.log(`| ${s.name} | ${s.outcome} | ${s.pass} | ${s.fail} | ${s.seconds} |`);
+            console.log(`\n${r.total.pass} checks passed, ${r.total.fail} failed. Kayak AI: ${r.ai} (a test stand-in, not the real models). Migrations applied: ${r.migrations}.`);
+            for (const s of r.suites) for (const m of s.failed) console.log(`- **${s.name}**: ${m}`);
+          ' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: meet-e2e-logs
+          path: |
+            tests/e2e/out/run/*.log
+            tests/e2e/out/run/results.json
+          if-no-files-found: warn
+          retention-days: 14
