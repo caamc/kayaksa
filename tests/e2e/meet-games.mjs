@@ -61,7 +61,9 @@ for (const kind of ["ttt", "snakes", "ludo", "flip", "rows", "estates", "words"]
   for (let i = 0; i < 40 && moves < 8; i++) {
     const s = await status(A);
     if (/wins|draw|Game over|out!/i.test(s)) break;
-    if (s.includes("your turn")) { await human[kind](A); moves++; await sleep(400); }
+    // The board can redraw under the hand (Kayak AI moves, a card is dealt): the piece just looked up is then
+    // gone from the page. That is not a fault; the turn is simply taken again on the next pass.
+    if (s.includes("your turn")) { try { await human[kind](A); moves++; } catch (e) { if (!/not attached|detached|Timeout/i.test(String(e.message))) throw e; } await sleep(400); }
     else await sleep(500);
   }
   await sleep(1500);
