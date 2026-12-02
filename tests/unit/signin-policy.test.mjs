@@ -91,14 +91,15 @@ test("policy: counts that make no sense are read as none, never as a way past a 
 
 test("policy: ten wrong codes cannot be had in under fifteen and a half minutes, however the tries are timed", () => {
   // Someone who tries again the moment each wait ends, for a whole day.
-  let fails = 0, last = 0, checked = 0, tenthAt = 0;
+  let fails = 0, last = 0, checked = 0, fifthAt = 0, tenthAt = 0;
   for (let t = T; t < T + 86_400_000; t += 1000) {
     if (!signinPolicy("device", fails, last, t).go) continue;
     fails++; last = t; checked++;
+    if (checked === 5) fifthAt = t;
     if (checked === 10) tenthAt = t;
   }
-  assert.equal(checked, 10);
-  assert.equal((tenthAt - T) / 1000, 30 + 60 + 120 + 240 + 480);
+  assert.equal(checked, 10, "and no eleventh, all day");
+  assert.equal((tenthAt - fifthAt) / 1000, 30 + 60 + 120 + 240 + 480, "930 seconds from the fifth wrong code to the tenth");
 });
 
 test("policy: the most wrong codes one account can receive in a day", () => {
