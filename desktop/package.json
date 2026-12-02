@@ -1,24 +1,29 @@
 {
   "name": "kayak-meet-desktop",
   "productName": "Meet by Kayak",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Meet by Kayak for Windows and macOS: private meetings, chat, channels and tasks for Kayak and its clients.",
   "author": "Kayak Strategic Advisors Private Limited",
   "homepage": "https://meet.kayaksa.com",
   "license": "UNLICENSED",
   "private": true,
   "main": "src/main.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "start": "electron .",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/store.js && node --check src/ui-preload.js"
+    "check": "node --check src/main.js && node --check src/guard.js && node --check src/preload.js && node --check src/store.js && node --check src/ui-preload.js && node --check src/settings.js && node --check src/picker.js && node --check src/offline.js && node --check build/sign-win.js && node --check test/runtime.js && node --test test/guard.test.js",
+    "test:runtime": "node test/runtime.js"
   },
   "dependencies": {
-    "electron-updater": "^6.6.2"
+    "electron-updater": "6.8.12"
   },
   "devDependencies": {
-    "electron": "^36.4.0",
-    "electron-builder": "^26.0.12"
+    "electron": "45.6.0",
+    "electron-builder": "26.18.1",
+    "playwright-core": "1.63.0"
   }
 }

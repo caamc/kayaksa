@@ -7,12 +7,21 @@
 //
 // Security model: the remote site runs sandboxed with context isolation and no Node.js; it reaches
 // the app only through the small, typed bridge in preload.js, and only from Kayak's own origin.
-// Every other link opens in the person's browser. Camera, microphone and screen access are granted
-// to Kayak's origin only.
+// Every message from a page is checked twice before anything happens: who sent it (which window,
+// which address, the top page only) and what it contains (kind and size). Every other link opens in
+// the person's browser. Camera, microphone and screen access are granted to Kayak's origin only.
+// The app's own screens are served from kayak-app://ui, from a fixed list of files, with a content
+// security policy. The rules themselves are in guard.js; test/runtime.js checks them in a running app.
 const { app, BrowserWindow, Menu, Tray, ipcMain, shell, session, nativeTheme, nativeImage, globalShortcut,
-  desktopCapturer, systemPreferences, powerSaveBlocker, dialog, screen, Notification } = require("electron");
+  desktopCapturer, systemPreferences, powerSaveBlocker, dialog, screen, Notification, protocol } = require("electron");
 const path = require("path");
+const fs = require("fs");
 const { Store } = require("./store");
+const G = require("./guard");
+
+// Before anything else: the address the app's own screens are served from behaves like a secure web
+// origin (so their content security policy's 'self' means these files and nothing else).
+protocol.registerSchemesAsPrivileged([{ scheme: G.UI_SCHEME, privileges: { standard: true, secure: true } }]);
 
 const store = new Store();
 // Each Meet account lives in its own storage partition, so accounts never see each other's sign-in.
@@ -36,26 +45,30 @@ const meeting = { inMeeting: false, muted: false, camera: true, sharing: false, 
 let pendingUrl = null;
 
 // ----------------------------------------------------------------------------- URLs and deep links
-function originOf(u) { try { return new URL(u).origin; } catch { return ""; } }
-const isKayak = (u) => originOf(u) === originOf(ORIGIN);
-const isSsoOrigin = (u) => originOf(u) === originOf(SSO_ORIGIN);
+const originOf = G.originOf;
+const isKayak = (u) => !!originOf(u) && originOf(u) === ORIGIN;
+const isSsoOrigin = (u) => !!originOf(u) && originOf(u) === SSO_ORIGIN;
 const isSsoStep = (u) => { try { return isSsoOrigin(u) && SSO_PATHS.test(new URL(u).pathname); } catch { return false; } };
 const inApp = (u) => isKayak(u) || isSsoStep(u);
 /** Anything else on Kayak Internal (its dashboard, documents…) never opens in the Meet window. A signed-in
- *  member who lands on Kayak Internal's dashboard is sent straight back to Meet through single sign-on. */
+ *  member who lands on Kayak Internal's dashboard is sent straight back to Meet through single sign-on.
+ *  A page can never send the window to one of the app's own screens either: only the app does that. */
 function steer(e, url) {
-  if (inApp(url) || url.startsWith("file://")) return false;
+  if (inApp(url)) return false;
   e.preventDefault();
   if (isSsoOrigin(url)) { const p = new URL(url).pathname; if (p === "/" || p.startsWith("/app")) { win.loadURL(`${SSO_ORIGIN}/sso/meet`); return true; } }
   openExternal(url);
   return true;
 }
+/** Web and mail links only (http, https, mailto), to the person's own browser or mail app. */
 function openExternal(u) {
-  try { const p = new URL(u).protocol; if (p === "https:" || p === "http:" || p === "mailto:") shell.openExternal(u); } catch {}
+  const safe = G.externalUrl(u);
+  if (safe) shell.openExternal(safe).catch(() => {});
+  return !!safe;
 }
 /** kayakmeet://join/abc-defg-hij?t=…  ·  kayakmeet://app  ·  https://meet.kayaksa.com/… */
 function routeFor(raw) {
-  if (!raw) return null;
+  if (!raw || typeof raw !== "string" || raw.length > 2048) return null;
   try {
     const u = new URL(raw);
     if (u.protocol === "kayakmeet:") {
