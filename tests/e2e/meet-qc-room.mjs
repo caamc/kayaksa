@@ -235,13 +235,17 @@ note(`chat reaches all 13 connections: half within ${lat[16].toFixed(1)} ms, 95%
 ok(lat[31] < 250, "chat reaches everyone in well under a quarter of a second locally");
 
 console.log("Misuse by one participant");
-await sleep(10_500); // a fresh ten-second allowance
+// The allowances are counted in ten-second windows on the clock. Each burst starts just after a window opens,
+// so all of it falls in one window and the limit can be checked exactly.
+const nextWindow = () => sleep(10_000 - (Date.now() % 10_000) + 200);
+await nextWindow();
 const before = got(host, "chat").length;
 for (let i = 0; i < 300; i++) members[1].send({ t: "chat", text: `spam ${i}` });
 await sleep(1500);
 const delivered = got(host, "chat").length - before;
 ok(delivered > 0 && delivered <= 20, `one person cannot flood the chat (300 messages sent in a burst, ${delivered} delivered)`);
 ok(got(members[1], "toast").some((m) => /very quickly/.test(m.text)), "…and is told to slow down");
+await nextWindow();
 const r0 = got(host, "react").length;
 for (let i = 0; i < 200; i++) members[2].send({ t: "react", e: "👍" });
 await sleep(1000);
