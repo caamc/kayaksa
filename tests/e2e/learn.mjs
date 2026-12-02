@@ -95,7 +95,9 @@ for (let i = 0; i < c.quiz.questions.length; i++) {
 await page.click("#qf button[type=submit]");
 await page.waitForSelector("#res .note");
 check((await page.textContent("#res")).includes("Not this time"), "failing the assessment gives no certificate");
-await page.goto(`${BASE}/#/course/posh`); await page.goto(`${BASE}/#/course/posh/quiz`);
+// Leave the marked form before opening a fresh one: the page redraws after a fetch, so without this wait the answers
+// below can be ticked on the old form and wiped by the redraw, and the empty new form then refuses to submit.
+await page.goto(`${BASE}/#/course/posh`); await page.waitForSelector("#qf", { state: "detached" }); await page.goto(`${BASE}/#/course/posh/quiz`);
 await page.waitForSelector("#qf");
 for (let i = 0; i < c.quiz.questions.length; i++) await page.check(`input[name=q${i}][value="${c.quiz.questions[i].answer}"]`);
 await page.click("#qf button[type=submit]");
