@@ -84,7 +84,7 @@ await more(B, "Voice changer"); await B.locator(".menu button", { hasText: "Deep
 await A.waitForFunction(() => /Voice changed/.test(document.querySelector("#grid").textContent), null, { timeout: 8000 }).catch(() => {});
 ok(/Voice changed/.test(await A.textContent("#grid")), "everyone sees a 'Voice changed' badge");
 // Where the voice changer can't be loaded (a strict network, an old browser), the person is told and no badge is shown.
-await D.route("**/assets/voice-worklet.js", (r) => r.abort());
+await D.evaluate(() => { AudioWorklet.prototype.addModule = async () => { throw new Error("test: this browser can't load the voice changer"); }; });
 await more(D, "Voice changer"); await D.locator(".menu button", { hasText: "Deeper" }).click();
 await D.waitForFunction(() => /isn't available/.test(document.querySelector(".kt-toasts")?.textContent || ""), null, { timeout: 5000 }).catch(() => {});
 ok(/isn't available/.test(await D.textContent(".kt-toasts")) && (await A.evaluate(() => (document.querySelector("#grid").textContent.match(/Voice changed/g) || []).length)) === 1, "where the voice changer can't load, it says so and no badge is shown");

@@ -52,7 +52,7 @@ if (location.search) history.replaceState(null, "", location.pathname); // keep 
 const S = {
   info: null, me: null, name: "", ws: null, ice: [], relay: false,
   local: null, micOn: true, camOn: true, screen: null, hand: false,
-  peers: new Map(), // id -> { info, pc, polite, makingOffer, ignoreOffer, streams:{cam,screens:{}}, screenIds:[], quality }
+  peers: new Map(), // id -> { info, pc, polite, makingOffer, ignoreOffer, settingAnswer, streams:{cam,screens:{}}, screenIds:[], quality }
   screens: [], // screens I am presenting (up to 4 across the whole room)
   room: {}, panel: null, unread: 0, lobby: [], chat: [], captions: [], transcript: [],
   layout: "auto", rec: null, cap: null, ended: false, leaving: false, stats: { rtt: [], loss: [] }, joinedAt: 0, retries: 0,
@@ -311,21 +311,33 @@ const together = (info) => !S.br?.open || (info.br || null) === (S.me?.br || nul
 const pcs = () => [...[...S.peers.values()].map((x) => x.pc), S.sfu?.pc].filter(Boolean);
 function addPeer(info) {
   if (S.peers.has(info.id) || info.id === S.me.id) return;
-  const x = { info, pc: null, polite: S.me.id > info.id, makingOffer: false, ignoreOffer: false, streams: { screens: {} }, screenIds: [], quality: "good", pulled: new Map() };
+  const x = { info, pc: null, polite: S.me.id > info.id, makingOffer: false, ignoreOffer: false, settingAnswer: false, streams: { screens: {} }, screenIds: [], quality: "good", pulled: new Map() };
   S.peers.set(info.id, x);
   if (S.room.sfu) return sfuSubscribe(x);
-  if (together(info)) link(x);
+  if (together(info)) pair(x);
+}
+// Two people who should be connected: ONE of them starts the connection (the one with the smaller id), and
+// the other answers. When both started at once, one had to back off its first offer, and a browser that
+// backs off before it has found its first network path can fail to find any: that pair then had no sound
+// or picture until someone rejoined. If the starter's offer hasn't come after a few seconds (their page is
+// in the background, say), the other one starts after all.
+function pair(x) {
+  clearTimeout(x.wait);
+  if (!x.polite) return link(x);
+  x.wait = setTimeout(() => { if (!x.pc && S.peers.get(x.info.id) === x && !S.room.sfu && together(x.info)) link(x); }, 4000);
 }
 function unlink(x) {
-  x.pc?.close(); x.pc = null; x.streams = { screens: {} }; x.makingOffer = false; x.ignoreOffer = false;
+  clearTimeout(x.wait);
+  x.pc?.close(); x.pc = null; x.streams = { screens: {} }; x.makingOffer = false; x.ignoreOffer = false; x.settingAnswer = false;
   const a = S.audio?.get(x.info.id); if (a) { a.srcObject = null; a.remove(); S.audio.delete(x.info.id); }
 }
 function regroup() {
   if (S.room.sfu) return;
-  for (const x of S.peers.values()) { const t = together(x.info); if (t && !x.pc) link(x); else if (!t && x.pc) unlink(x); }
+  for (const x of S.peers.values()) { const t = together(x.info); if (t && !x.pc) pair(x); else if (!t) unlink(x); }
   tuneBitrate();
 }
 function link(x) {
+  clearTimeout(x.wait);
   const info = x.info;
   const pc = new RTCPeerConnection({ iceServers: S.ice, bundlePolicy: "max-bundle" });
   x.pc = pc;
@@ -364,10 +376,16 @@ async function onSignal(from, data) {
     if (Array.isArray(data.screenIds)) x.screenIds = data.screenIds.slice(0, 4).map(String);
     else if (data.screenId !== undefined) x.screenIds = data.screenId ? [String(data.screenId)] : []; // older clients
     if (data.sdp) {
-      const collision = data.sdp.type === "offer" && (x.makingOffer || pc.signalingState !== "stable");
+      // An offer collides with ours only while ours is unanswered. While the answer to ours is being applied
+      // (x.settingAnswer) the connection still reads "have-local-offer", but it will be stable by the time a
+      // new offer is set, so that offer is taken, not ignored. (Ignoring it left the other side waiting for
+      // ever: now and then a shared screen never reached someone who joined or reconnected.)
+      const ready = !x.makingOffer && (pc.signalingState === "stable" || x.settingAnswer);
+      const collision = data.sdp.type === "offer" && !ready;
       x.ignoreOffer = !x.polite && collision;
       if (x.ignoreOffer) return;
-      await pc.setRemoteDescription(data.sdp);
+      x.settingAnswer = data.sdp.type === "answer";
+      try { await pc.setRemoteDescription(data.sdp); } finally { x.settingAnswer = false; }
       if (data.sdp.type === "offer") { await pc.setLocalDescription(); send({ t: "signal", to: from, data: { sdp: pc.localDescription, screenIds: myScreenIds() } }); }
       // A stream may have arrived before we knew it was a screen share.
       reconcileScreens(x);
@@ -382,6 +400,7 @@ async function onSignal(from, data) {
 function dropPeer(id) {
   const x = S.peers.get(id);
   if (!x) return;
+  clearTimeout(x.wait);
   x.pc?.close();
   if (S.sfu && x.pulled?.size) sfuClose([...x.pulled.values()]);
   S.peers.delete(id);

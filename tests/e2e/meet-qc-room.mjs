@@ -42,6 +42,35 @@ console.log("The presenter's connection drops for a moment while sharing a scree
   await a.context().close(); await b.context().close();
 }
 
+console.log("People who join while a screen is being shared");
+{
+  // Each pair of people is connected by ONE of them starting and the other answering. (When both started at
+  // once, one had to back off its first offer, and now and then that pair got no sound or picture at all.)
+  const R = newMeeting("meeting", 0);
+  const a = await joinRoom(browser, R, "host", "Anuj Agarwal", "anuj@kayaksa.com", { errs, before: async (p) => { await fakeScreens(p); frames(p); } });
+  await a.click("#bscr"); await a.waitForSelector(".tile.screen");
+  const gets = (p) => p.waitForFunction(() => [...document.querySelectorAll(".tile.screen video")].some((v) => v.videoWidth > 0) && [...document.querySelectorAll(".tile:not(.me):not(.screen) video")].some((v) => v.videoWidth > 0), null, { timeout: 12000 }).then(() => true).catch(() => false);
+  let got = 0, joined = 0, twoStarts = 0;
+  for (let round = 0; round < 4; round++) {
+    const late = [];
+    for (const [name, email] of [["Ria Mehta", "ria@kayaksa.com"], ["Kabir Rao", "kabir@kayaksa.com"]]) late.push(await joinRoom(browser, R, "member", name, email, { errs, before: frames }));
+    for (const p of late) { joined++; if (await gets(p)) got++; }
+    // Who sent the first offer in each pair? Exactly one side may.
+    const everyone = [a, ...late];
+    const idOf = (p) => p.frames.find((f) => f.t === "welcome")?.you?.id;
+    for (const p of everyone) for (const q of everyone) {
+      if (p === q || !(idOf(p) < idOf(q))) continue;
+      const first = (from, to) => from.sent.find((f) => f.t === "signal" && f.to === idOf(to) && f.data?.sdp)?.data.sdp.type;
+      if (first(p, q) === "offer" && first(q, p) === "offer") twoStarts++;
+    }
+    for (const p of late) await p.context().close();
+    await a.waitForFunction(() => document.querySelectorAll("#grid .tile:not(.screen)").length === 1, null, { timeout: 8000 }).catch(() => {});
+  }
+  ok(got === joined, `everyone who joins during a screen share gets the screen and the presenter's camera (${got} of ${joined} joins)`);
+  ok(twoStarts === 0, "in every pair, one person starts the connection and the other answers (never both at once)");
+  await a.context().close();
+}
+
 console.log("An anonymous question in Q&A");
 {
   const R = newMeeting("webinar", 0);

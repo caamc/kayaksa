@@ -169,8 +169,14 @@ export async function cuttable(p) {
     p.cuts.push(() => { try { server.close(); } catch {} try { ws.close({ code: 3001, reason: "test: connection lost" }); } catch {} });
   });
 }
-/** Keeps every signalling message a page receives in page.frames. Use as `before`. */
-export function frames(p) { p.frames = []; p.on("websocket", (w) => w.on("framereceived", (f) => { try { p.frames.push(JSON.parse(f.payload)); } catch {} })); }
+/** Keeps every signalling message a page receives in page.frames, and every one it sends in page.sent. Use as `before`. */
+export function frames(p) {
+  p.frames = []; p.sent = [];
+  p.on("websocket", (w) => {
+    w.on("framereceived", (f) => { try { p.frames.push(JSON.parse(f.payload)); } catch {} });
+    w.on("framesent", (f) => { try { p.sent.push(JSON.parse(f.payload)); } catch {} });
+  });
+}
 /** What a page gets wrong for a phone or a screen reader: its width, and controls with no name. */
 export const audit = (p) => p.evaluate(() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
