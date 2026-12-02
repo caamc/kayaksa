@@ -18,7 +18,16 @@ const join = async (role, n, e) => {
   p.tokn = tok({ r: R, role, n, e, x });
   await p.goto(`${BASE}/${R}?t=${p.tokn}`); await p.click("#join"); await p.waitForSelector("#grid .tile"); return p;
 };
-const more = async (p, label) => { if (label === "Q&A" && await p.$("#bqa")) return p.click("#bqa"); await p.click("#bmore"); await p.locator(".menu button", { hasText: label }).first().click(); };
+// Opens something from the More menu. Q&A is in the More menu until there is a question (or in a webinar),
+// and in the control bar after that; a question can arrive between looking and clicking, so if the menu
+// turns out not to have it, it has moved to the bar.
+const more = async (p, label) => {
+  if (label === "Q&A" && await p.$("#bqa")) return p.click("#bqa");
+  await p.click("#bmore");
+  const item = p.locator(".menu button", { hasText: label }).first();
+  if (label === "Q&A" && !(await item.count())) return p.click("#bqa");
+  await item.click();
+};
 const tiles = (p) => p.evaluate(() => document.querySelectorAll("#grid .tile:not(.screen)").length);
 const A = await join("host", "Anuj", "anuj@kayaksa.com");
 const B = await join("member", "Ria", "ria@kayaksa.com");
