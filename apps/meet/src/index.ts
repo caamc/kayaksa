@@ -6,20 +6,21 @@ import { Hono } from "hono";
 import { securityHeaders, sameOrigin, str, rateLimit } from "../../../packages/core/src/http";
 import { shield, auditFull } from "../../../packages/core/src/shield";
 import { verifyMeet, type MeetClaims } from "../../../packages/core/src/meettoken";
+import { decideAccess, accessFacts, ACCESS_LABEL, type MeetAccess } from "../../../packages/core/src/meetaccess";
 import { Room } from "./room";
 import { Space } from "./space";
 export { Room, Space };
 
 import type { Env } from "./env";
 import { auth, currentMember, needMember, employeeOnly } from "./auth";
-import { ws, serveFile, mayJoin } from "./workspace";
+import { ws, serveFile } from "./workspace";
 import { people, castPublic } from "./people";
 import { calApi, calPages } from "./calendar";
 import { gate as usageGate } from "./usage";
 import { REC_PART, partRefusal, partsOf, finishRecording } from "./recordings";
 import { captionReceipt, RECEIPT_MS } from "./captions";
 import { translate, langCode, langName } from "./translate";
-type C = { Bindings: Env; Variables: { claims: MeetClaims; meeting: any } };
+type C = { Bindings: Env; Variables: { claims: RoomClaims; meeting: any; access: MeetAccess } };
 const app = new Hono<C>();
 const ROOM_RE = /^[a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3}$/;
 
@@ -36,51 +37,65 @@ app.use("*", shield("meet", (e) => e.DB, { allowGoodBots: false, burstLimit: 150
 app.use("/api/*", sameOrigin());
 
 // ---------------------------------------------------------------- access
-// A meeting can be joined with a signed invitation link (guests, old links) or, when there is none,
-// with a Meet by Kayak account that is entitled to the meeting (host, Kayak employee, invited client,
-// or member of the channel the meeting belongs to).
+// Who may join is one decision, made in packages/core/src/meetaccess.ts from the meeting's class (open,
+// organisation, private, highly confidential), the account signed in and any signed invitation link.
+// Being a Kayak employee, an administrator or support opens nothing by itself. The same decision guards
+// the join page, the live connection and every route below that reads or adds to a meeting.
 type Refusal = { status: 401 | 403 | 404; code: string; error: string };
 const REFUSE: Record<string, Refusal> = {
   link: { status: 401, code: "link", error: "This invitation link is not valid or has expired. Ask the host for a new one." },
   signin: { status: 401, code: "signin", error: "Sign in to join this meeting." },
+  // A link was shown, but this meeting opens only to the people it was shared with, signed in as themselves.
+  account: { status: 401, code: "account", error: "Sign in with the account this meeting was shared with. An invitation link can't open it." },
   not_invited: { status: 403, code: "not_invited", error: "This meeting hasn't been shared with your account. Ask the host to invite you, or open the guest link they sent you." },
+  uninvited: { status: 403, code: "uninvited", error: "This invitation no longer opens this meeting. Ask the host to invite you again." },
   none: { status: 404, code: "none", error: "This meeting does not exist. Check the address with the host." },
   cancelled: { status: 404, code: "cancelled", error: "This meeting was cancelled." },
 };
-/** Who is asking, and may they join? Returns the claims, or the reason they may not (so the page can say what to do). */
-async function accessTo(c: any, roomId?: string): Promise<MeetClaims | Refusal> {
+/** What the meeting room is told about someone: built here, never taken from the browser. `w`: must wait for the host. */
+type RoomClaims = MeetClaims & { w?: boolean };
+type Entry = { claims: RoomClaims; meeting: any; access: MeetAccess };
+/** Who is asking, and may they join? Returns their claims and the meeting, or the reason they may not (so the page can say what to do). */
+async function accessTo(c: any, roomId?: string): Promise<Entry | Refusal> {
   const id = roomId || c.req.param("room");
   const t = c.req.query("t") || c.req.header("X-Meet-Token");
-  if (t) {
-    const cl = await verifyMeet(c.env.MEET_SIGNING_KEY, t);
-    return cl && (!id || cl.r === id) ? cl : REFUSE.link;
-  }
-  if (!id || !ROOM_RE.test(id)) return REFUSE.none;
+  const cl = t ? await verifyMeet(c.env.MEET_SIGNING_KEY, t) : null;
+  const link = cl && cl.r === id ? cl : null;
   const m = await currentMember(c);
-  if (!m) return REFUSE.signin;
+  // Nothing about a meeting, not even whether it exists, is said to someone with neither a link nor a session.
+  if (!link && !m) return t ? REFUSE.link : REFUSE.signin;
+  if (!id || !ROOM_RE.test(id)) return REFUSE.none;
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(id).first();
   if (!mt) return REFUSE.none;
   if (mt.status === "cancelled") return REFUSE.cancelled;
-  if (!(await mayJoin(c.env, m, mt))) return REFUSE.not_invited;
-  const host = mt.host_email === m.email || (mt.parent_id && m.kind === "employee" && ((await c.env.DB.prepare("SELECT host_email FROM meetings WHERE id = ?").bind(mt.parent_id).first()) as any)?.host_email === m.email);
-  return { r: id, role: host ? "host" : m.kind === "employee" ? "member" : "guest", n: m.name, e: m.email, x: Date.now() + 12 * 3_600_000 };
+  const f = await accessFacts(c.env.DB, mt, { email: m?.email, memberId: m?.id, linkEmail: link?.e });
+  const d = decideAccess(mt, f.parent, { account: m, inConversation: f.inConversation, host: f.host, link: link ? { role: link.role, email: link.e, inConversation: f.linkInConversation } : null });
+  // Highly confidential: every answer, yes or no, is kept with its reason. Never the title or anything said.
+  if (d.access === "confidential") await auditFull(c as any, c.env.DB, m?.id || null, "meet.access", { room: id, access: d.access, outcome: d.outcome, reason: d.reason, via: d.via, who: (d.via === "link" ? link?.e : m?.email) || null, at: c.req.path.replace(id, ":room").slice(0, 60) });
+  if (d.outcome === "R") {
+    if (t && !link) return REFUSE.link;
+    if (m) return REFUSE.not_invited;
+    return d.reason === "link_not_invited" ? REFUSE.uninvited : d.access === "confidential" ? REFUSE.account : REFUSE.link;
+  }
+  const who = d.via === "link" ? { n: link!.n, e: link!.e } : { n: m!.name, e: m!.email };
+  return { claims: { r: id, role: d.role!, ...who, x: Date.now() + 12 * 3_600_000, ...(d.outcome === "W" ? { w: true } : {}) }, meeting: mt, access: d.access };
 }
-const refused = (a: MeetClaims | Refusal): a is Refusal => "status" in a;
+const refused = (a: Entry | Refusal): a is Refusal => "status" in a;
 async function needRoom(c: any, next: () => Promise<void>) {
-  const cl = await accessTo(c);
-  if (refused(cl)) return c.json({ error: cl.error, code: cl.code }, cl.status);
-  const id = c.req.param("room") || cl.r;
-  const m = await c.env.DB.prepare("SELECT id, title, kind, host_name, starts_at, duration_min, lobby, status FROM meetings WHERE id = ?").bind(id).first();
-  if (!m) return c.json({ error: REFUSE.none.error, code: "none" }, 404);
-  if (m.status === "cancelled") return c.json({ error: REFUSE.cancelled.error, code: "cancelled" }, 404);
-  c.set("claims", cl);
-  c.set("meeting", m);
+  const a = await accessTo(c);
+  if (refused(a)) return c.json({ error: a.error, code: a.code }, a.status);
+  c.set("claims", a.claims);
+  c.set("meeting", a.meeting);
+  c.set("access", a.access);
   await next();
 }
+/** Highly confidential meetings are not recorded, captioned, transcribed or summarised. Refused here, whatever the page shows. */
+const notConfidential = (what: string) => async (c: any, next: () => Promise<void>) =>
+  c.get("access") === "confidential" ? c.json({ error: `This meeting is Highly confidential, so ${what}.`, code: "confidential" }, 403) : next();
 
 app.get("/api/room/:room", needRoom, (c) => {
-  const cl = c.get("claims"), m = c.get("meeting");
-  return c.json({ id: m.id, title: m.title, kind: m.kind, host: m.host_name, startsAt: m.starts_at, status: m.status, role: cl.role, name: cl.n || null, email: cl.e || null, lobby: !!m.lobby, ai: !!c.env.AI });
+  const cl = c.get("claims"), m = c.get("meeting"), access = c.get("access");
+  return c.json({ id: m.id, title: m.title, kind: m.kind, host: m.host_name, startsAt: m.starts_at, status: m.status, role: cl.role, name: cl.n || null, email: cl.e || null, lobby: !!m.lobby || !!cl.w, wait: !!cl.w, access, accessLabel: ACCESS_LABEL[access], ai: !!c.env.AI && access !== "confidential" });
 });
 
 // STUN tells each browser its public address; TURN relays media only when a firewall blocks direct paths.
@@ -103,21 +118,22 @@ app.get("/ws/:room", async (c) => {
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin) return c.text("Forbidden", 403);
   const id = c.req.param("room");
-  const cl = await accessTo(c, id);
-  if (refused(cl)) return c.text(cl.error, cl.status);
-  const m = await c.env.DB.prepare("SELECT id, title, kind, lobby, status FROM meetings WHERE id = ?").bind(id).first<any>();
-  if (!m || m.status === "cancelled") return c.text("Not found", 404);
+  const a = await accessTo(c, id);
+  if (refused(a)) return c.text(a.error, a.status);
+  const cl = a.claims, mt = a.meeting;
+  // Only the name is the person's own to choose, and only when their account or link carries none. The
+  // role and whether they must wait come from the decision above, whatever the address asks for.
   const claims = { ...cl, n: cl.n || str(c.req.query("name"), 60) || "Guest" };
-  await auditFull(c as any, c.env.DB, cl.e || null, "meet.joined", { room: id, role: cl.role, name: claims.n });
+  await auditFull(c as any, c.env.DB, cl.e || null, "meet.joined", { room: id, role: cl.role, name: claims.n, ...(cl.w ? { wait: true } : {}) });
   const stub = c.env.ROOMS.get(c.env.ROOMS.idFromName(id));
   const h = new Headers(c.req.raw.headers);
   h.set("X-Claims", JSON.stringify(claims));
-  h.set("X-Meeting", JSON.stringify(m));
+  h.set("X-Meeting", JSON.stringify({ id: mt.id, title: mt.title, kind: mt.kind, lobby: mt.lobby, status: mt.status, access: a.access }));
   return stub.fetch(new Request(c.req.url, { headers: h }));
 });
 
 // ---------------------------------------------------------------- live captions (Workers AI Whisper)
-app.post("/api/transcribe/:room", needRoom, async (c) => {
+app.post("/api/transcribe/:room", needRoom, notConfidential("nothing said in it is captioned or transcribed"), async (c) => {
   if (!c.env.AI) return c.json({ error: "Captions are not switched on for Meet (Kayak AI is not connected). Tell your Kayak administrator.", code: "ai_off" }, 503);
   const cl = c.get("claims");
   if (!(await rateLimit(c.env.DB, `cap:${cl.r}:${cl.e || cl.n || "g"}:${c.req.header("CF-Connecting-IP")}`, 40, 60))) return c.json({ error: "slow down" }, 429);
@@ -320,7 +336,7 @@ async function hostOnlyNotes(c: any, next: () => Promise<void>) { return c.get("
 // ---------------------------------------------------------------- recordings (Kayak's own R2 storage)
 const hostOnly = async (c: any, next: () => Promise<void>) => (c.get("claims").role === "host" ? next() : c.json({ error: "Only the host can record." }, 403));
 
-app.post("/api/rec/:room/start", needRoom, hostOnly, async (c) => {
+app.post("/api/rec/:room/start", needRoom, hostOnly, notConfidential("it can't be recorded"), async (c) => {
   const cl = c.get("claims");
   const id = crypto.randomUUID();
   const key = `recordings/${cl.r}/${new Date().toISOString().replace(/[:.]/g, "-")}.webm`;
@@ -365,7 +381,7 @@ app.post("/api/rec/:room/:id/finish", needRoom, hostOnly, async (c) => {
 });
 
 // ---------------------------------------------------------------- minutes (Workers AI) and feedback
-app.post("/api/minutes/:room", needRoom, hostOnly, async (c) => {
+app.post("/api/minutes/:room", needRoom, hostOnly, notConfidential("no minutes are written for it"), async (c) => {
   const id = c.req.param("room");
   const out = await makeMinutes(c.env, id);
   return c.json(out);
