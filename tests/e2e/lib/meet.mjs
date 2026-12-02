@@ -166,7 +166,10 @@ export async function cuttable(p) {
   p.cuts = [];
   await p.routeWebSocket(/\/ws\//, (ws) => {
     const server = ws.connectToServer();
-    p.cuts.push(() => { try { server.close(); } catch {} try { ws.close({ code: 3001, reason: "test: connection lost" }); } catch {} });
+    // The page's side goes first, so the page stops sending at once. (Closing the server's side first left a
+    // moment in which a message from the page was passed on to a connection already closing, and the browser
+    // logged that as an error on the page.)
+    p.cuts.push(() => { try { ws.close({ code: 3001, reason: "test: connection lost" }); } catch {} try { server.close(); } catch {} });
   });
 }
 /** Keeps every signalling message a page receives in page.frames, and every one it sends in page.sent. Use as `before`. */
