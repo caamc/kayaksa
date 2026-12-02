@@ -13,7 +13,7 @@ export async function render(main, ctx) {
       <div class="row between"><span class="eyebrow">${esc(KIND[m.kind] || m.kind)}</span>${m.status === "live" ? `<span class="badge danger">Live now</span>` : ""}</div>
       <h3>${esc(m.title)}</h3><span class="small muted">${m.starts_at ? fmtDateTime(m.starts_at) + ` · ${m.duration_min} min` : "Instant meeting"} · ${esc(m.host_name)}</span></a>`;
   main.innerHTML = `<div class="page">
-    <div class="page-head"><div class="stack-sm"><span class="eyebrow">meet.kayaksa.com</span><h1>Kayak Meet</h1><p class="lead">Kayak's own meetings: browser to browser, end-to-end encrypted, with captions, minutes and recordings kept on Kayak's own platform.</p></div>
+    <div class="page-head"><div class="stack-sm"><span class="eyebrow">meet.kayaksa.com</span><h1>Kayak Meet</h1><p class="lead">Kayak's own meetings: browser to browser, encrypted, with captions, minutes and recordings kept on Kayak's own platform.</p></div>
       <div class="row"><button class="btn btn-primary" id="now">${ico("play")} Meet now</button><button class="btn btn-ghost" id="sched">${ico("clock")} Schedule</button></div></div>
     <section class="grid"><div class="card flat kpi"><b>${r.upcoming.length}</b><span>Upcoming and live</span></div><div class="card flat kpi"><b>${r.recent.length}</b><span>Recent meetings</span></div><div class="card flat kpi"><b>${r.feedback?.avg ?? "—"}</b><span>Average rating, 30 days (${r.feedback?.n || 0} responses)</span></div></section>
     <section class="stack"><div class="row between"><h2>Upcoming</h2><a class="small" href="#/meet/quality">Feedback and improvements</a></div>
@@ -50,14 +50,13 @@ async function detail(main, idq) {
   const r = await api(`/api/meet/${id}`);
   if (q === "go=1") { window.open(r.links.mine, "_blank", "noopener"); history.replaceState(null, "", `#/meet/${id}`); }
   const m = r.meeting;
-  const ended = m.status === "ended";
   main.innerHTML = `<div class="page">
     <a class="small" href="#/meet">${ico("chevron")} Kayak Meet</a>
     <div class="page-head"><div class="stack-sm"><span class="eyebrow">${esc(KIND[m.kind] || m.kind)} · ${esc(m.status)}</span><h1>${esc(m.title)}</h1>
       <p class="muted">${m.starts_at ? fmtDateTime(m.starts_at) + ` · ${m.duration_min} min` : "Instant meeting"} · Host ${esc(m.host_name)}${m.peak ? ` · up to ${m.peak} people` : ""}</p></div>
       <div class="row">${m.status !== "cancelled" ? `<a class="btn btn-primary" href="${esc(r.links.mine)}" target="_blank" rel="noopener">${ico("play")} ${r.manage ? "Start or join as host" : "Join"}</a>` : ""}</div></div>
     ${r.manage && m.status !== "cancelled" ? `<div class="card stack-sm"><h3>Invite people</h3>
-      <div class="row wrap-row"><button class="btn btn-ghost btn-sm" id="cg">${ico("copy")} Copy guest link</button><button class="btn btn-ghost btn-sm" id="cs">${ico("copy")} Copy link for colleagues</button>${m.invitees.length ? `<button class="btn btn-ghost btn-sm" id="em">${ico("mail")} Email ${m.invitees.length} invitation${m.invitees.length > 1 ? "s" : ""}</button>` : ""}${!ended ? `<button class="btn btn-quiet btn-sm" id="cx">Cancel meeting</button>` : ""}</div>
+      <div class="row wrap-row"><button class="btn btn-ghost btn-sm" id="cg">${ico("copy")} Copy guest link</button><button class="btn btn-ghost btn-sm" id="cs">${ico("copy")} Copy link for colleagues</button>${m.invitees.length ? `<button class="btn btn-ghost btn-sm" id="em">${ico("mail")} Email ${m.invitees.length} invitation${m.invitees.length > 1 ? "s" : ""}</button>` : ""}${m.status === "scheduled" ? `<button class="btn btn-quiet btn-sm" id="cx">Cancel meeting</button>` : ""}</div>
       <p class="small muted">The guest link lets anyone who has it ask to join${m.kind === "client" ? "; you admit them from the lobby" : ""}. It expires 14 days after the meeting. Colleagues open the meeting from this portal to join with their own name.</p>
       ${m.invitees.length ? `<p class="small">Invited: ${m.invitees.map(esc).join(", ")}</p>` : ""}</div>` : ""}
     ${r.minutes ? `<div class="card stack-sm"><div class="row between"><h3>Minutes</h3><span class="small faint">Written by AI on Kayak's platform, ${fmtDateTime(r.minutes.created_at)}. Check before sharing.</span></div><div class="prose" id="mins"></div></div>` : ""}
@@ -70,12 +69,15 @@ async function detail(main, idq) {
       </div></div></div>`;
   if (r.minutes) {
     const el = $("#mins");
-    el.innerHTML = window.marked && window.DOMPurify ? window.DOMPurify.sanitize(window.marked.parse(r.minutes.summary)) : esc(r.minutes.summary).replace(/\n/g, "<br>");
+    // Minutes are Markdown written by AI from what people said and the names they chose. They are never HTML:
+    // an angle bracket is shown as text before the Markdown becomes a page, whatever the sanitiser then makes of it.
+    const text = String(r.minutes.summary || "").replace(/</g, "&lt;");
+    el.innerHTML = window.marked && window.DOMPurify ? window.DOMPurify.sanitize(window.marked.parse(text)) : esc(r.minutes.summary).replace(/\n/g, "<br>");
   }
   $("#cg") && ($("#cg").onclick = () => copyText(r.links.guest));
   $("#cs") && ($("#cs").onclick = () => copyText(`${location.origin}/app#/meet/${m.id}`));
-  $("#em") && ($("#em").onclick = async (e) => { e.target.disabled = true; try { const x = await api(`/api/meet/${m.id}/invite`, { method: "POST" }); toast(`${x.sent} invitation${x.sent === 1 ? "" : "s"} sent.`); } catch (x) { toast(x.message, "err"); } e.target.disabled = false; });
-  $("#cx") && ($("#cx").onclick = async () => { if (await confirmDialog("Cancel this meeting?", "Invitation links stop working. People you invited are not told automatically.", "Cancel meeting", true)) { await api(`/api/meet/${m.id}/cancel`, { method: "POST" }); location.hash = "#/meet"; } });
+  $("#em") && ($("#em").onclick = async (e) => { e.target.disabled = true; try { const x = await api(`/api/meet/${m.id}/invite`, { method: "POST" }); if (x.failed?.length) toast(`${x.sent} sent. Could not send to: ${x.failed.join(", ")}`, "err"); else toast(`${x.sent} invitation${x.sent === 1 ? "" : "s"} sent.`); } catch (x) { toast(x.message, "err"); } e.target.disabled = false; });
+  $("#cx") && ($("#cx").onclick = async () => { if (await confirmDialog("Cancel this meeting?", "Invitation links stop working. People you invited are not told automatically.", "Cancel meeting", true)) { try { await api(`/api/meet/${m.id}/cancel`, { method: "POST" }); location.hash = "#/meet"; } catch (x) { toast(x.message, "err"); } } });
   $("#tx") && ($("#tx").onclick = () => {
     const txt = `${m.title}\n${m.starts_at || ""}\n\n` + r.transcript.map((t) => `[${new Date(t.at).toLocaleTimeString("en-IN")}] ${t.speaker}: ${t.text_en ? `${t.text_en}\n    (original, ${t.lang || "?"}: ${t.text})` : t.text}`).join("\n");
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([txt], { type: "text/plain" })), download: `${m.title.replace(/[^\w -]+/g, "")} transcript.txt` });

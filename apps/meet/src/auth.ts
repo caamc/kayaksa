@@ -12,7 +12,7 @@ import { randomToken, sha256hex, seal, unseal } from "../../../packages/core/src
 import { readJson, str, email as cleanEmail, rateLimit, clientIp } from "../../../packages/core/src/http";
 import { newTotpSecret, verifyTotp, totpUri } from "../../../packages/core/src/totp";
 import { verifyMeet } from "../../../packages/core/src/meettoken";
-import { auditFull } from "../../../packages/core/src/shield";
+import { auditFull, securityEvent } from "../../../packages/core/src/shield";
 import type { Env } from "./env";
 
 export const NOTICE_VERSION = "KMEET-PN-2026-11";
@@ -145,8 +145,28 @@ export async function resetClient(env: Env, id: string) {
   const token = randomToken(24);
   await env.DB.prepare("UPDATE members SET status = 'invited', totp_secret = NULL, invite_hash = ?, invite_expires = ? WHERE id = ? AND kind = 'client'").bind(await sha256hex(token), new Date(Date.now() + 7 * DAY).toISOString(), id).run();
   await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
+  const who = await env.DB.prepare("SELECT email FROM members WHERE id = ?").bind(id).first<{ email: string }>();
+  if (who?.email) await clearWrongCodes(env.DB, who.email);
   return `https://meet.kayaksa.com/join/${token}`;
 }
+
+// A six-digit code can be guessed, given enough tries. Ten wrong codes for one email in a day pause
+// sign-in for that email until the next day (UTC), whoever is typing and from wherever, and Kayak's
+// directors are alerted. The count is kept for any email, known or not, so the answer never reveals whether
+// an account exists. A correct sign-in, or a reset by the person's Kayak contact, clears it.
+const WRONG_CODES_A_DAY = 10;
+const failKey = (email: string) => `codefail:${email}`;
+const today = () => Math.floor(Date.now() / 86_400_000);
+async function wrongCodes(db: D1Database, email: string): Promise<number> {
+  const r = await db.prepare("SELECT count FROM rate_limits WHERE key = ? AND window = ?").bind(failKey(email), today()).first<{ count: number }>();
+  return r?.count || 0;
+}
+async function countWrongCode(db: D1Database, email: string): Promise<number> {
+  const r = await db.prepare("INSERT INTO rate_limits (key, window, count) VALUES (?1, ?2, 1) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN window = ?2 THEN count + 1 ELSE 1 END, window = ?2 RETURNING count").bind(failKey(email), today()).first<{ count: number }>();
+  return r?.count || 1;
+}
+export const clearWrongCodes = (db: D1Database, email: string) => db.prepare("DELETE FROM rate_limits WHERE key = ?").bind(failKey(email)).run();
+const PAUSED = "Sign-in for this email is paused until tomorrow, after too many wrong codes. If that wasn't you, or you need to get in today, ask your Kayak contact to reset your access.";
 
 auth.post("/api/auth/login", async (c) => {
   const b = await readJson<any>(c, 2048);
@@ -154,8 +174,16 @@ auth.post("/api/auth/login", async (c) => {
   const ip = clientIp(c);
   if (!(await rateLimit(c.env.DB, `login:${ip}`, 20, 600)) || !(await rateLimit(c.env.DB, `login:${e}`, 8, 600)))
     return c.json({ error: "Too many attempts. Wait ten minutes and try again." }, 429);
-  const fail = async (why: string) => { await auditFull(c as any, c.env.DB, null, "meet.signin.failed", { email: e, why }); return c.json({ error: "That email and code don't match. Use the newest code in your authenticator app." }, 401); };
+  const fail = async (why: string) => {
+    await auditFull(c as any, c.env.DB, null, "meet.signin.failed", { email: e, why });
+    if (e && (await countWrongCode(c.env.DB, e)) === WRONG_CODES_A_DAY) {
+      await securityEvent(c as any, c.env.DB, "meet", { kind: "signin.guessing", severity: "high", detail: { email: e, wrongCodes: WRONG_CODES_A_DAY, action: "Sign-in for this email is paused until tomorrow (UTC)" } }).catch(() => {});
+      await auditFull(c as any, c.env.DB, null, "meet.signin.paused", { email: e });
+    }
+    return c.json({ error: "That email and code don't match. Use the newest code in your authenticator app." }, 401);
+  };
   if (!e) return fail("bad email");
+  if ((await wrongCodes(c.env.DB, e)) >= WRONG_CODES_A_DAY) return c.json({ error: PAUSED, paused: true }, 429);
   const m: any = await c.env.DB.prepare("SELECT * FROM members WHERE email = ?").bind(e).first();
   if (m?.kind === "employee") return c.json({ error: "Kayak team members sign in with Kayak Internal.", sso: true }, 400);
   if (!m || m.status !== "active" || !m.totp_secret) return fail("no account");
@@ -163,6 +191,7 @@ auth.post("/api/auth/login", async (c) => {
   const step = secret && !secret.startsWith("pending:") ? await verifyTotp(secret, str(b.code, 10)) : null;
   if (step === null || (m.totp_last && step <= m.totp_last)) return fail("bad code");
   await c.env.DB.prepare("UPDATE members SET totp_last = ?, last_seen = ? WHERE id = ?").bind(step, now(), m.id).run();
+  await clearWrongCodes(c.env.DB, e);
   await createSession(c as any, c.env.DB, SESSION, m.id, "full");
   await auditFull(c as any, c.env.DB, m.id, "meet.signin.totp", null);
   return c.json({ ok: true, next: "/app" });

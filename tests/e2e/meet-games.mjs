@@ -10,7 +10,7 @@ import crypto from "node:crypto";
 const BASE = process.env.MEET_URL || "http://localhost:8704";
 const SHOTS = process.argv[2] || "";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
-const KEY = fs.readFileSync(new URL("../../apps/meet/.dev.vars", import.meta.url), "utf8").match(/MEET_SIGNING_KEY=(.*)/)[1].trim().replace(/^"|"$/g, "");
+import { KEY } from "./lib/meet.mjs"; // this run's signing key (npm run e2e), or the one in apps/meet/.dev.vars
 let pass = 0, fail = 0;
 const ok = (c, msg) => { if (c) { pass++; console.log("  ✓", msg); } else { fail++; console.log("  ✗", msg); } };
 const b64u = (b) => Buffer.from(b).toString("base64url");
@@ -61,7 +61,9 @@ for (const kind of ["ttt", "snakes", "ludo", "flip", "rows", "estates", "words"]
   for (let i = 0; i < 40 && moves < 8; i++) {
     const s = await status(A);
     if (/wins|draw|Game over|out!/i.test(s)) break;
-    if (s.includes("your turn")) { await human[kind](A); moves++; await sleep(400); }
+    // The board can redraw under the hand (Kayak AI moves, a card is dealt): the piece just looked up is then
+    // gone from the page. That is not a fault; the turn is simply taken again on the next pass.
+    if (s.includes("your turn")) { try { await human[kind](A); moves++; } catch (e) { if (!/not attached|detached|Timeout/i.test(String(e.message))) throw e; } await sleep(400); }
     else await sleep(500);
   }
   await sleep(1500);

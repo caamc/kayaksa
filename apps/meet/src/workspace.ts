@@ -18,6 +18,9 @@ import type { Env } from "./env";
 import { pushMeeting, removeMeeting, syncMember } from "./calendar";
 import { read as readUsage, view as usageView } from "./usage";
 import { addActivity, messageActivity, announceActivity, ringing, statusOf } from "./people";
+import { translate, langName } from "./translate";
+import { meetingIcs } from "./ics";
+import { LANGUAGES, READ_IN } from "../public/assets/langs.js";
 
 type V = { Bindings: Env; Variables: { member: Member } };
 export const ws = new Hono<V>();
@@ -33,14 +36,18 @@ const BLOCKED_EXT = /\.(exe|msi|bat|cmd|com|scr|pif|ps1|vbs|vbe|js|jse|wsf|wsh|j
 ws.onError((e: any, c) => c.json({ error: e.status ? e.message : "Something went wrong. Try again." }, e.status || 500));
 
 // ------------------------------------------------------------------ access helpers
-async function channelFor(c: any, chId: string, opts: { join?: boolean } = {}) {
+async function channelFor(c: any, chId: string, opts: { join?: boolean; write?: boolean } = {}) {
   const m = me(c);
   const ch: any = await c.env.DB.prepare("SELECT * FROM channels WHERE id = ?").bind(chId).first();
   if (!ch) throw err("Conversation not found.", 404);
+  // An archived conversation takes nothing new. This is said only to people who may see the conversation:
+  // anyone else gets the same refusal as for any conversation they are not in.
+  const archived = () => { if (opts.write && ch.archived) throw err("This conversation is archived, so nothing new can be added to it.", 403); };
   const mem: any = await c.env.DB.prepare("SELECT role, last_read, muted FROM channel_members WHERE channel_id = ? AND member_id = ?").bind(chId, m.id).first();
-  if (mem) return { ch, role: mem.role as string, mem };
+  if (mem) { archived(); return { ch, role: mem.role as string, mem }; }
   // Employees may read and join open Kayak channels without an invitation.
   if (isEmp(m) && ch.kind !== "dm" && !ch.private) {
+    archived();
     if (opts.join) {
       await c.env.DB.prepare("INSERT OR IGNORE INTO channel_members (channel_id, member_id, role, added_at) VALUES (?,?,?,?)").bind(chId, m.id, "member", now()).run();
       await sysMsg(c.env, chId, `${m.name} joined.`);
@@ -96,19 +103,23 @@ ws.get("/poll", async (c) => {
   const m = me(c);
   const since = Number(c.req.query("since")) || 0;
   const at = str(c.req.query("at"), 40) || now();
+  // The next check starts from the moment this one began, so a change saved while it runs is seen next time.
+  const started = now();
   // Presence: "online" means seen in the last five minutes.
   // At most one write a minute per person (writes are what cost; reads are cheap).
   await c.env.DB.prepare("UPDATE members SET last_seen = ? WHERE id = ? AND (last_seen IS NULL OR last_seen < ?)").bind(now(), m.id, new Date(Date.now() - 60_000).toISOString()).run();
   const { results } = await c.env.DB.prepare(`
     SELECT x.*, mb.name author FROM messages x LEFT JOIN members mb ON mb.id = x.member_id
     WHERE x.id > ? AND x.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?) ORDER BY x.id LIMIT 200`).bind(since, m.id).all<any>();
+  // Edits, deletions, reactions and pins all move a message's touched_at. Looking the changed messages up
+  // through that index first keeps this to the handful that changed, however long the conversations are.
   const edits = (await c.env.DB.prepare(`SELECT x.*, mb.name author FROM messages x LEFT JOIN members mb ON mb.id = x.member_id
-    WHERE (x.edited_at > ? OR x.touched_at > ?) AND x.id <= ? AND x.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?) LIMIT 100`).bind(at, at, since, m.id).all<any>()).results;
+    WHERE x.id IN (SELECT id FROM messages WHERE touched_at > ?) AND x.id <= ? AND x.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?) LIMIT 100`).bind(at, since, m.id).all<any>()).results;
   const tasks = await c.env.DB.prepare("SELECT COUNT(*) n FROM tasks WHERE updated_at > ? AND channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)").bind(at, m.id).first<any>();
   const chans = await c.env.DB.prepare("SELECT COUNT(*) n FROM channel_members WHERE member_id = ? AND added_at > ?").bind(m.id, at).first<any>();
   const act = await c.env.DB.prepare("SELECT COUNT(*) n, MAX(id) top FROM activity WHERE member_id = ? AND read = 0").bind(m.id).first<any>();
   const ring = await ringing(c.env, m.id);
-  return c.json({ activity: { unread: act?.n || 0, top: act?.top || 0 }, ring, messages: results.map(pub), edits: edits.map(pub), tasksChanged: (tasks?.n || 0) > 0, channelsChanged: (chans?.n || 0) > 0, since: results.length ? results[results.length - 1].id : since, at: now() });
+  return c.json({ activity: { unread: act?.n || 0, top: act?.top || 0 }, ring, messages: results.map(pub), edits: edits.map(pub), tasksChanged: (tasks?.n || 0) > 0, channelsChanged: (chans?.n || 0) > 0, since: results.length ? results[results.length - 1].id : since, at: started });
 });
 
 const pub = (x: any) => ({ id: x.id, channel_id: x.channel_id, member_id: x.member_id, author: x.member_id ? x.author || "Former participant" : null, parent_id: x.parent_id, body: x.deleted ? "" : x.body, kind: x.kind, meta: x.meta ? JSON.parse(x.meta) : null, reactions: x.reactions ? JSON.parse(x.reactions) : {}, created_at: x.created_at, edited_at: x.edited_at, deleted: !!x.deleted, replies: x.replies || 0, pinned: x.pinned_at ? { by: x.pinned_by, at: x.pinned_at } : null });
@@ -184,7 +195,7 @@ ws.patch("/channels/:id", async (c) => {
   const b = await readJson<any>(c, 4096);
   const name = b.name !== undefined ? str(b.name, 80) : x.ch.name;
   await c.env.DB.prepare("UPDATE channels SET name = ?, topic = ?, due = ?, archived = ?, private = ? WHERE id = ?")
-    .bind(name || x.ch.name, b.topic !== undefined ? str(b.topic, 300) : x.ch.topic, b.due !== undefined ? str(b.due, 10) || null : x.ch.due, b.archived ? 1 : 0, b.private === undefined ? x.ch.private : b.private ? 1 : 0, x.ch.id).run();
+    .bind(name || x.ch.name, b.topic !== undefined ? str(b.topic, 300) : x.ch.topic, b.due !== undefined ? str(b.due, 10) || null : x.ch.due, b.archived === undefined ? x.ch.archived : b.archived ? 1 : 0, b.private === undefined ? x.ch.private : b.private ? 1 : 0, x.ch.id).run();
   if (b.archived) await auditFull(c as any, c.env.DB, m.id, "meet.ws.channel.archived", { id: x.ch.id });
   return c.json({ ok: true });
 });
@@ -306,7 +317,7 @@ ws.get("/channels/:id/messages", async (c) => {
 
 ws.post("/channels/:id/messages", async (c) => {
   const m = me(c);
-  const x = await channelFor(c, c.req.param("id"), { join: true });
+  const x = await channelFor(c, c.req.param("id"), { join: true, write: true });
   const b = await readJson<any>(c, 32_768);
   const body = str(b.body, 8000);
   if (!body) throw err("Write a message first.");
@@ -337,13 +348,13 @@ ws.patch("/messages/:id", async (c) => {
   const b = await readJson<any>(c, 32_768);
   const body = str(b.body, 8000);
   if (!body) throw err("A message can't be empty. Delete it instead.");
-  await c.env.DB.prepare("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?").bind(body, now(), msg.id).run();
+  await c.env.DB.prepare("UPDATE messages SET body = ?1, edited_at = ?2, touched_at = ?2 WHERE id = ?3").bind(body, now(), msg.id).run();
   return c.json({ ok: true });
 });
 ws.delete("/messages/:id", async (c) => {
   const { m, msg } = await ownMessage(c);
   if (msg.member_id !== m.id) throw err("You can delete only your own messages.", 403);
-  await c.env.DB.prepare("UPDATE messages SET deleted = 1, body = '', edited_at = ? WHERE id = ?").bind(now(), msg.id).run();
+  await c.env.DB.prepare("UPDATE messages SET deleted = 1, body = '', edited_at = ?1, touched_at = ?1 WHERE id = ?2").bind(now(), msg.id).run();
   if (msg.kind === "file" && msg.meta) await c.env.DB.prepare("UPDATE files SET deleted = 1 WHERE id = ?").bind(JSON.parse(msg.meta).file).run();
   return c.json({ ok: true });
 });
@@ -358,7 +369,8 @@ ws.post("/messages/:id/react", async (c) => {
   adding ? set.add(m.id) : set.delete(m.id);
   if (adding && msg.member_id && msg.member_id !== m.id) await addActivity(c.env, [msg.member_id], { kind: "reaction", actor: m.id, channel: msg.channel_id, ref: msg.id, text: `${m.name} reacted ${e} to your message: ${String(msg.body).slice(0, 100)}` });
   if (set.size) r[e] = [...set]; else delete r[e];
-  await c.env.DB.prepare("UPDATE messages SET reactions = ?, edited_at = COALESCE(edited_at, ?) WHERE id = ?").bind(JSON.stringify(r), now(), msg.id).run();
+  // A reaction changes the message for everyone watching (touched_at) without marking it as edited.
+  await c.env.DB.prepare("UPDATE messages SET reactions = ?, touched_at = ? WHERE id = ?").bind(JSON.stringify(r), now(), msg.id).run();
   return c.json({ reactions: r });
 });
 
@@ -379,11 +391,12 @@ ws.get("/search", async (c) => {
 // ------------------------------------------------------------------ files
 ws.post("/channels/:id/files", async (c) => {
   const m = me(c);
-  const x = await channelFor(c, c.req.param("id"), { join: true });
+  const x = await channelFor(c, c.req.param("id"), { join: true, write: true });
   if (!(await rateLimit(c.env.DB, `file:${m.id}`, 30, 600))) throw err("That's a lot of files at once. Wait a few minutes.", 429);
   const len = Number(c.req.header("Content-Length") || 0);
   if (len > MAX_FILE + 4096) throw err("Files can be up to 25 MB.", 413);
-  const name = str(decodeURIComponent(c.req.header("X-File-Name") || ""), 180).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
+  const decode = (v: string) => { try { return decodeURIComponent(v); } catch { throw err("The file's name could not be read. Rename the file and try again."); } };
+  const name = str(decode(c.req.header("X-File-Name") || ""), 180).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
   if (!name) throw err("The file needs a name.");
   if (BLOCKED_EXT.test(name)) throw err("For everyone's safety, programs and web pages can't be shared. Zip and password-protect them, or share a link.");
   const buf = await c.req.arrayBuffer();
@@ -393,7 +406,7 @@ ws.post("/channels/:id/files", async (c) => {
   const key = `ws/${x.ch.id}/${fid}`;
   await c.env.REC.put(key, buf, { httpMetadata: { contentType: type } });
   await c.env.DB.prepare("INSERT INTO files (id, channel_id, member_id, name, type, size, r2_key, created_at) VALUES (?,?,?,?,?,?,?,?)").bind(fid, x.ch.id, m.id, name, type, buf.byteLength, key, now()).run();
-  const caption = str(c.req.header("X-Caption") ? decodeURIComponent(c.req.header("X-Caption")!) : "", 2000);
+  const caption = str(c.req.header("X-Caption") ? decode(c.req.header("X-Caption")!) : "", 2000);
   const r = await c.env.DB.prepare("INSERT INTO messages (channel_id, member_id, body, kind, meta, created_at) VALUES (?,?,?,?,?,?) RETURNING id")
     .bind(x.ch.id, m.id, caption || name, "file", JSON.stringify({ file: fid, name, size: buf.byteLength, type }), now()).first<any>();
   await auditFull(c as any, c.env.DB, m.id, "meet.ws.file.shared", { channel: x.ch.id, file: fid, size: buf.byteLength });
@@ -433,7 +446,7 @@ ws.get("/tasks", async (c) => {
 });
 ws.post("/channels/:id/tasks", async (c) => {
   const m = me(c);
-  const x = await channelFor(c, c.req.param("id"), { join: true });
+  const x = await channelFor(c, c.req.param("id"), { join: true, write: true });
   const b = await readJson<any>(c, 8192);
   const title = str(b.title, 200);
   if (!title) throw err("Give the task a title.");
@@ -480,15 +493,18 @@ ws.delete("/tasks/:id", async (c) => {
 
 // ------------------------------------------------------------------ meetings
 const MEET = "https://meet.kayaksa.com";
+// Invited by email: an exact match inside the stored list (never a pattern, so "a_b@" cannot match "axb@").
+const INVITED = "EXISTS (SELECT 1 FROM json_each(COALESCE(m.invitees, '[]')) WHERE value = ?)";
 ws.get("/meetings", async (c) => {
   const m = me(c);
   const from = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  // Meet Calls have their own list (Calls); they are never shown as meetings.
   const { results } = await c.env.DB.prepare(`SELECT m.id, m.title, m.kind, m.host_name, m.host_email, m.starts_at, m.duration_min, m.status, m.channel_id, ch.name channel_name FROM meetings m LEFT JOIN channels ch ON ch.id = m.channel_id
-    WHERE m.status IN ('scheduled','live') AND m.parent_id IS NULL AND ((m.starts_at IS NULL AND m.created_at >= ?) OR m.starts_at >= ? OR m.status = 'live')
-      AND (m.host_email = ? OR m.invitees LIKE ? OR m.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
-    ORDER BY COALESCE(m.starts_at, m.created_at) LIMIT 100`).bind(new Date(Date.now() - 12 * 3_600_000).toISOString(), from, m.email, `%"${m.email}"%`, m.id).all<any>();
+    WHERE m.status IN ('scheduled','live') AND m.kind != 'call' AND m.parent_id IS NULL AND ((m.starts_at IS NULL AND m.created_at >= ?) OR m.starts_at >= ? OR m.status = 'live')
+      AND (m.host_email = ? OR ${INVITED} OR m.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+    ORDER BY COALESCE(m.starts_at, m.created_at) LIMIT 100`).bind(new Date(Date.now() - 12 * 3_600_000).toISOString(), from, m.email, m.email, m.id).all<any>();
   const recent = (await c.env.DB.prepare(`SELECT m.id, m.title, m.kind, m.started_at, m.ended_at, m.channel_id, (SELECT 1 FROM minutes WHERE meeting_id = m.id) has_minutes FROM meetings m
-    WHERE m.status = 'ended' AND m.parent_id IS NULL AND (m.host_email = ? OR m.invitees LIKE ? OR m.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)) ORDER BY m.ended_at DESC LIMIT 20`).bind(m.email, `%"${m.email}"%`, m.id).all<any>()).results;
+    WHERE m.status = 'ended' AND m.kind != 'call' AND m.parent_id IS NULL AND (m.host_email = ? OR ${INVITED} OR m.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)) ORDER BY m.ended_at DESC LIMIT 20`).bind(m.email, m.email, m.id).all<any>()).results;
   return c.json({ upcoming: results, recent });
 });
 ws.post("/meetings", async (c) => {
@@ -496,7 +512,7 @@ ws.post("/meetings", async (c) => {
   const b = await readJson<any>(c, 16_384);
   let chId: string | null = str(b.channel_id, 40) || null;
   let ch: any = null;
-  if (chId) ch = (await channelFor(c, chId, { join: true })).ch;
+  if (chId) ch = (await channelFor(c, chId, { join: true, write: true })).ch;
   if (!isEmp(m) && !chId) throw err("Start meetings from a conversation you share with Kayak.", 403);
   const kinds = isEmp(m) ? ["meeting", "client", "webinar", "townhall"] : ["meeting"];
   const kind = kinds.includes(b.kind) ? b.kind : ch?.external ? "client" : "meeting";
@@ -529,11 +545,42 @@ ws.get("/meetings/:id", async (c) => {
   }
   return c.json({ meeting: { ...mt, invitees: JSON.parse(mt.invitees || "[]") }, host, minutes, guestLink, url: `${MEET}/${mt.id}` });
 });
+// The host changes the title, time or length. Connected calendars and the conversation are told.
+ws.patch("/meetings/:id", async (c) => {
+  const m = me(c);
+  const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
+  if (!mt || mt.kind === "call" || !(await mayJoin(c.env, m, mt))) throw err("Meeting not found.", 404);
+  if (mt.host_email !== m.email) throw err("Only the host can change this meeting.", 403);
+  if (mt.status !== "scheduled") throw err(mt.status === "live" ? "This meeting has already started." : "This meeting is over.", 409);
+  const b = await readJson<any>(c, 4096);
+  const starts = b.startsAt === undefined ? (mt.starts_at ? new Date(mt.starts_at) : null) : b.startsAt ? new Date(b.startsAt) : null;
+  if (starts && isNaN(+starts)) throw err("Check the date and time.");
+  if (b.startsAt && starts && +starts < Date.now() - 5 * 60_000) throw err("Choose a time in the future.");
+  const title = b.title === undefined ? mt.title : str(b.title, 140) || mt.title;
+  const duration = b.duration === undefined ? mt.duration_min : Math.min(480, Math.max(15, Number(b.duration) || 30));
+  await c.env.DB.prepare("UPDATE meetings SET title = ?, starts_at = ?, duration_min = ? WHERE id = ?").bind(title, starts ? starts.toISOString() : null, duration, mt.id).run();
+  const moved = (starts ? starts.toISOString() : null) !== (mt.starts_at || null);
+  const when = starts ? `${starts.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST` : "";
+  if (mt.channel_id && (moved || title !== mt.title)) await sysMsg(c.env, mt.channel_id, moved && starts ? `${m.name} moved “${title}” to ${when}.` : `${m.name} renamed a meeting to “${title}”.`, "meeting", { meeting: mt.id, title, startsAt: starts?.toISOString() || null });
+  if (moved && starts) {
+    const invitees: string[] = JSON.parse(mt.invitees || "[]");
+    if (invitees.length) {
+      const { results: inv } = await c.env.DB.prepare(`SELECT id FROM members WHERE email IN (${invitees.map(() => "?").join(",")})`).bind(...invitees).all<any>();
+      await addActivity(c.env, inv.map((r: any) => r.id), { kind: "meeting", actor: m.id, channel: mt.channel_id, ref: mt.id, text: `${m.name} moved “${title}” to ${when}` });
+    }
+  }
+  await auditFull(c as any, c.env.DB, m.id, "meet.ws.meeting.changed", { id: mt.id, moved });
+  if (starts) c.executionCtx.waitUntil(pushMeeting(c.env, mt.id).catch(() => {})); else c.executionCtx.waitUntil(removeMeeting(c.env, mt.id).catch(() => {}));
+  return c.json({ ok: true, startsAt: starts ? starts.toISOString() : null, title, duration });
+});
 ws.post("/meetings/:id/cancel", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
   if (!mt || mt.host_email !== m.email) throw err("Only the host can cancel this meeting.", 403);
-  await c.env.DB.prepare("UPDATE meetings SET status = 'cancelled' WHERE id = ?").bind(mt.id).run();
+  // Only a meeting that has not started can be cancelled. One in progress is ended from inside the meeting,
+  // and one that has finished keeps its record (who came, the transcript, minutes and recordings).
+  if (mt.status !== "scheduled") throw err(mt.status === "live" ? "This meeting is in progress. End it from inside the meeting." : mt.status === "cancelled" ? "This meeting is already cancelled." : "This meeting has finished, so it can't be cancelled. Its record is kept.", 409);
+  await c.env.DB.prepare("UPDATE meetings SET status = 'cancelled' WHERE id = ? AND status = 'scheduled'").bind(mt.id).run();
   c.executionCtx.waitUntil(removeMeeting(c.env, mt.id).catch(() => {}));
   if (mt.channel_id) await sysMsg(c.env, mt.channel_id, `${m.name} cancelled “${mt.title}”.`);
   return c.json({ ok: true });
@@ -542,13 +589,7 @@ ws.get("/meetings/:id/ics", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
   if (!mt || !mt.starts_at || !(await mayJoin(c.env, m, mt))) return c.text("Not found", 404);
-  const d = (iso: string) => iso.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  const end = new Date(Date.parse(mt.starts_at) + mt.duration_min * 60_000).toISOString();
-  const esc = (s: string) => s.replace(/[\\;,]/g, (x) => "\\" + x).replace(/\n/g, "\\n");
-  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Kayak Strategic Advisors//Meet by Kayak//EN", "METHOD:PUBLISH", "BEGIN:VEVENT",
-    `UID:${mt.id}@meet.kayaksa.com`, `DTSTAMP:${d(now())}`, `DTSTART:${d(mt.starts_at)}`, `DTEND:${d(end)}`, `SUMMARY:${esc(mt.title)}`,
-    `DESCRIPTION:${esc(`Join on Meet by Kayak: ${MEET}/${mt.id}\nSign in at ${MEET}/login, or open the app.`)}`, `LOCATION:${MEET}/${mt.id}`, `URL:${MEET}/${mt.id}`,
-    `ORGANIZER;CN=${esc(mt.host_name)}:mailto:${mt.host_email}`, "BEGIN:VALARM", "TRIGGER:-PT10M", "ACTION:DISPLAY", "DESCRIPTION:Meeting starts in 10 minutes", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const ics = meetingIcs(mt, MEET, now());
   return new Response(ics, { headers: { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": `attachment; filename="meeting-${mt.id}.ics"` } });
 });
 
@@ -564,19 +605,23 @@ export async function mayJoin(env: Env, m: Member, mt: any): Promise<boolean> {
 }
 
 // ------------------------------------------------------------------ Kayak AI: summaries and translation
-export const LANGS: Record<string, string> = {
-  en: "English", hi: "Hindi", mr: "Marathi", gu: "Gujarati", ta: "Tamil", te: "Telugu", kn: "Kannada", ml: "Malayalam", bn: "Bengali", pa: "Punjabi", ur: "Urdu",
-  ar: "Arabic", fr: "French", de: "German", es: "Spanish", it: "Italian", pt: "Portuguese", nl: "Dutch", ru: "Russian", uk: "Ukrainian", pl: "Polish", tr: "Turkish",
-  fa: "Persian", he: "Hebrew", ja: "Japanese", zh: "Chinese", ko: "Korean", id: "Indonesian", ms: "Malay", th: "Thai", vi: "Vietnamese", sw: "Swahili", el: "Greek",
-  sv: "Swedish", da: "Danish", fi: "Finnish", no: "Norwegian", cs: "Czech", ro: "Romanian", hu: "Hungarian", ne: "Nepali", si: "Sinhala", fil: "Filipino",
-};
+// The languages people can read in come from one list, shared with the pages (public/assets/langs.js).
+const LANGS = LANGUAGES as Record<string, string>;
+const readable = (v: unknown): v is string => typeof v === "string" && (READ_IN as string[]).includes(v);
 ws.post("/translate", async (c) => {
-  if (!c.env.AI) throw err("Translation isn't available yet.", 503);
+  if (!c.env.AI) throw err("Translation isn't switched on yet (Kayak AI is not connected). Tell your Kayak administrator.", 503);
+  const m = me(c);
+  if (!(await rateLimit(c.env.DB, `wtr:${m.id}`, 120, 600))) throw err("That's a lot of translations in a short time. Wait a few minutes.", 429);
   const b = await readJson<any>(c, 16_384);
-  const text = str(b.text, 4000), to = LANGS[b.to] ? b.to : "en";
-  if (!text) return c.json({ text: "" });
-  const r: any = await c.env.AI.run("@cf/meta/m2m100-1.2b" as any, { text, target_lang: to } as any).catch(() => null);
-  return c.json({ text: String(r?.translated_text || "").trim() || text, to });
+  const text = str(b.text, 4000), to = readable(b.to) ? b.to : "en";
+  if (!text) return c.json({ text: "", to });
+  const r = await translate(c.env.AI, text, to);
+  // Say so when it fails. Showing the original as if it were the translation would hide the fault.
+  if (!r.text) {
+    console.error("meet.ws.translate failed", JSON.stringify({ to, error: String((r.error as any)?.message || r.error || "empty").slice(0, 300) }));
+    throw err(`This couldn't be translated into ${langName(to)} just now. Try again in a moment.`, 502);
+  }
+  return c.json({ text: r.text, to });
 });
 ws.post("/channels/:id/summary", async (c) => {
   if (!c.env.AI) throw err("Kayak AI isn't available yet.", 503);
@@ -591,7 +636,7 @@ ws.post("/channels/:id/summary", async (c) => {
     : c.env.DB.prepare("SELECT * FROM (SELECT x.body, x.created_at, mb.name author, x.id FROM messages x LEFT JOIN members mb ON mb.id = x.member_id WHERE x.channel_id = ? AND x.id > ? AND x.deleted = 0 AND x.kind IN ('text','file') ORDER BY x.id DESC LIMIT 300) ORDER BY id").bind(x.ch.id, since)).all<any>();
   if (results.length < 2) return c.json({ summary: "There isn't enough conversation to summarise yet." });
   const convo = results.map((r: any) => `[${r.created_at.slice(0, 16).replace("T", " ")}] ${r.author || "Kayak"}: ${r.body}`).join("\n").slice(-40_000);
-  const lang = LANGS[b.lang] || "English";
+  const lang = (readable(b.lang) && LANGS[b.lang]) || "English";
   const r: any = await c.env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast" as any, {
     messages: [
       { role: "system", content: `You summarise workplace conversations for Kayak Strategic Advisors. Write in ${lang} (British English if English). Output Markdown: a 2-4 sentence summary, then "Decisions", "Action items" (owner - action - due date if stated) and "Open questions". Use only what is in the conversation; never invent names, numbers or dates. Omit empty sections.` },
@@ -718,7 +763,7 @@ ws.get("/planner", async (c) => {
     D.prepare("SELECT t.id, t.text title, t.kind, t.due, t.priority, t.done, ch.name channel FROM todos t LEFT JOIN channels ch ON ch.id = t.channel_id WHERE t.member_id = ? AND t.due IS NOT NULL AND t.done = 0").bind(m.id),
     D.prepare("SELECT t.id, t.title, t.due, t.priority, t.status, ch.name channel, ch.id channel_id FROM tasks t JOIN channels ch ON ch.id = t.channel_id WHERE t.assignee = ? AND t.due IS NOT NULL AND t.status != 'done' AND t.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)").bind(m.id, m.id),
     D.prepare(`SELECT m2.id, m2.title, m2.kind, substr(m2.starts_at,1,10) due, m2.starts_at, ch.name channel FROM meetings m2 LEFT JOIN channels ch ON ch.id = m2.channel_id
-      WHERE m2.status = 'scheduled' AND m2.parent_id IS NULL AND m2.starts_at IS NOT NULL AND substr(m2.starts_at,1,10) <= ? AND (m2.host_email = ? OR m2.invitees LIKE ? OR m2.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))`).bind(soon, m.email, `%"${m.email}"%`, m.id),
+      WHERE m2.status = 'scheduled' AND m2.parent_id IS NULL AND m2.starts_at IS NOT NULL AND substr(m2.starts_at,1,10) <= ? AND m2.kind != 'call' AND (m2.host_email = ? OR EXISTS (SELECT 1 FROM json_each(COALESCE(m2.invitees, '[]')) WHERE value = ?) OR m2.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))`).bind(soon, m.email, m.email, m.id),
   ]);
   const items = [
     ...todos.results.map((t: any) => ({ type: t.kind, id: t.id, title: t.title, due: t.due, priority: t.priority, done: !!t.done, channel: t.channel })),
@@ -790,31 +835,59 @@ ws.post("/people/:id/disable", employeeOnly, async (c) => {
 ws.patch("/me", async (c) => {
   const m = me(c);
   const b = await readJson<any>(c, 1024);
-  const lang = LANGS[b.lang] ? b.lang : m.lang;
+  const lang = readable(b.lang) ? b.lang : m.lang;
   const name = m.kind === "client" ? str(b.name, 80) || m.name : m.name; // employees' names come from Kayak Internal
   await c.env.DB.prepare("UPDATE members SET lang = ?, name = ? WHERE id = ?").bind(lang, name, m.id).run();
   return c.json({ ok: true });
 });
 // Right of access (DPDP Act s.11; GDPR Art. 15 and 20): a copy of what Meet holds about you.
+// Everything tied to the account is here: the profile and photo, settings, what you wrote and shared,
+// tasks and to-dos, meetings, calls, what was transcribed of your speech, the calendar connection (never
+// its sign-in tokens), your notifications and the security log of your sign-ins and actions.
 ws.get("/me/export", async (c) => {
   const m = me(c);
   const D = c.env.DB;
-  const [prof, msgs, tasks, files, att] = await D.batch([
-    D.prepare("SELECT id, email, name, org, kind, status, lang, notice_version, created_at, last_seen FROM members WHERE id = ?").bind(m.id),
+  const attended = "SELECT meeting_id FROM attendance WHERE email = ?";
+  const [prof, msgs, tasks, files, att, todos, cal, act, saved, calls, said, fb, mts, sec] = await D.batch<any>([
+    D.prepare("SELECT id, email, name, org, kind, status, lang, notice_version, created_at, last_seen, title, dept, phone, location, pronouns, bio, tz, links, avatar_key, presence, presence_until, status_text, status_emoji, status_until, ooo_until, ooo_note, prefs FROM members WHERE id = ?").bind(m.id),
     D.prepare("SELECT x.id, ch.name channel, x.body, x.created_at, x.edited_at FROM messages x JOIN channels ch ON ch.id = x.channel_id WHERE x.member_id = ? AND x.deleted = 0 ORDER BY x.id").bind(m.id),
     D.prepare("SELECT title, status, due, created_at FROM tasks WHERE assignee = ? OR created_by = ?").bind(m.id, m.id),
     D.prepare("SELECT name, size, created_at FROM files WHERE member_id = ? AND deleted = 0").bind(m.id),
     D.prepare("SELECT meeting_id, joined_at, left_at FROM attendance WHERE email = ?").bind(m.email),
+    D.prepare("SELECT text, note, kind, due, priority, done, done_at, created_at FROM todos WHERE member_id = ? ORDER BY created_at").bind(m.id),
+    D.prepare("SELECT provider, account, created_at connected_at, synced_at FROM cal_links WHERE member_id = ?").bind(m.id),
+    D.prepare("SELECT at, kind, text, read FROM activity WHERE member_id = ? ORDER BY id DESC LIMIT 2000").bind(m.id),
+    D.prepare("SELECT s.message_id, s.at saved_at, ch.name channel FROM saved_messages s JOIN messages x ON x.id = s.message_id JOIN channels ch ON ch.id = x.channel_id WHERE s.member_id = ?").bind(m.id),
+    D.prepare("SELECT c.started_at, c.answered_at, c.ended_at, c.video, c.state, p.state my_part, c.caller_id = ?1 i_called FROM call_parties p JOIN calls c ON c.id = p.call_id WHERE p.member_id = ?1 ORDER BY c.started_at").bind(m.id),
+    D.prepare(`SELECT meeting_id, at, text, text_en, lang FROM transcript WHERE speaker = ?2 AND meeting_id IN (${attended}1) ORDER BY id LIMIT 20000`).bind(m.email, m.name),
+    D.prepare(`SELECT meeting_id, overall, audio, video, ease, issues, comment, at FROM feedback WHERE name = ?2 AND meeting_id IN (${attended}1)`).bind(m.email, m.name),
+    D.prepare("SELECT id, title, kind, starts_at, status, host_email = ?1 i_host FROM meetings WHERE kind != 'call' AND (host_email = ?1 OR EXISTS (SELECT 1 FROM json_each(COALESCE(invitees, '[]')) WHERE value = ?1)) ORDER BY created_at").bind(m.email),
+    D.prepare("SELECT at, action, ip, ua FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 2000").bind(m.id),
   ]);
+  const p = prof.results[0] || {};
+  const parse = (v: unknown, d: unknown) => { try { return v ? JSON.parse(String(v)) : d; } catch { return d; } };
+  const { avatar_key, prefs, links, ...profile } = p;
   await auditFull(c as any, D, m.id, "meet.ws.export", null);
-  return new Response(JSON.stringify({ exported_at: now(), profile: prof.results[0], messages: msgs.results, tasks: tasks.results, files: files.results, meetings_attended: att.results }, null, 2), {
+  return new Response(JSON.stringify({
+    exported_at: now(),
+    profile: { ...profile, links: parse(links, []), photo: avatar_key ? "You have a profile photo; open it from your profile to save a copy." : null },
+    settings: parse(prefs, {}),
+    messages: msgs.results, tasks: tasks.results, files: files.results, to_dos: todos.results,
+    meetings: mts.results, meetings_attended: att.results, calls: calls.results,
+    transcribed_speech: said.results, meeting_feedback: fb.results.map((f: any) => ({ ...f, issues: parse(f.issues, []) })),
+    calendar_connections: cal.results, saved_messages: saved.results, notifications: act.results, security_log: sec.results,
+  }, null, 2), {
     headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="meet-by-kayak-my-data.json"` },
   });
 });
 // Right to erasure for clients (DPDP Act s.12; GDPR Art. 17). Employees' accounts follow Kayak Internal.
-// The account and its identifiers are erased at once. What the person wrote in shared conversations
-// stays, under "Former participant", because it forms part of the engagement record Kayak may have to
-// keep (DPDP Act s.8(7)); the Data Protection Officer erases that too on request where the law allows.
+// Erased at once: the account and everything that identifies the person or belongs only to them - name,
+// email, organisation, sign-in secret, profile details and photo, settings, private to-dos, saved-message
+// list, notifications, calendar connection and its sign-in tokens, and their name wherever Meet itself
+// wrote it (who joined or was added, attendance, speaker labels, call titles, feedback).
+// Kept, under "Former participant": what the person wrote or shared in conversations with Kayak, because it
+// forms part of the engagement record Kayak may have to keep (DPDP Act s.8(7)); the Data Protection
+// Officer erases that too on request where the law allows. The security log is kept for its own period.
 ws.post("/me/erase", async (c) => {
   const m = me(c);
   if (m.kind !== "client") throw err("Kayak team accounts are managed in Kayak Internal.", 400);
@@ -822,14 +895,37 @@ ws.post("/me/erase", async (c) => {
   if (b.confirm !== "ERASE") throw err("Type ERASE to confirm.");
   const anon = `erased-${(await sha256hex(m.id)).slice(0, 12)}@invalid`;
   const D = c.env.DB;
+  const FORMER = "Former participant";
+  // Lines Meet wrote itself that name the person ("Asha added Priya Shah.", "Priya Shah joined."), in the
+  // conversations they were in. Only the name as a whole is replaced, never part of a longer name.
+  const nameRe = new RegExp(`(^|, | added | removed )${m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[ ,.])`, "g");
+  const { results: lines } = await D.prepare("SELECT id, body FROM messages WHERE member_id IS NULL AND channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?) AND instr(body, ?) > 0 LIMIT 5000").bind(m.id, m.name).all<any>();
+  const renamed = lines.map((l) => ({ id: l.id, body: String(l.body).replace(nameRe, (_x: string, lead: string) => lead + FORMER) })).filter((l, i) => l.body !== lines[i].body);
+  const attended = "SELECT meeting_id FROM attendance WHERE email = ?1";
+  await c.env.REC.delete(`avatars/${m.id}`);
+  for (let i = 0; i < renamed.length; i += 50) await D.batch(renamed.slice(i, i + 50).map((l) => D.prepare("UPDATE messages SET body = ? WHERE id = ?").bind(l.body, l.id)));
   await D.batch([
+    D.prepare(`UPDATE transcript SET speaker = '${FORMER}' WHERE speaker = ?2 AND meeting_id IN (${attended})`).bind(m.email, m.name),
+    D.prepare(`UPDATE feedback SET name = NULL WHERE name = ?2 AND meeting_id IN (${attended})`).bind(m.email, m.name),
+    D.prepare(`UPDATE attendance SET email = NULL, name = '${FORMER}' WHERE email = ?`).bind(m.email),
+    D.prepare(`UPDATE recordings SET by_name = '${FORMER}' WHERE by_name = ?2 AND meeting_id IN (SELECT id FROM meetings WHERE host_email = ?1)`).bind(m.email, m.name),
+    D.prepare("UPDATE meetings SET title = 'Call' WHERE kind = 'call' AND id IN (SELECT c.room FROM calls c JOIN call_parties p ON p.call_id = c.id WHERE p.member_id = ?)").bind(m.id),
+    D.prepare("UPDATE meetings SET invitees = REPLACE(invitees, ?, ?) WHERE EXISTS (SELECT 1 FROM json_each(COALESCE(invitees, '[]')) WHERE value = ?)").bind(`"${m.email}"`, `"${anon}"`, m.email),
+    D.prepare(`UPDATE meetings SET host_email = ?, host_name = '${FORMER}' WHERE host_email = ?`).bind(anon, m.email),
+    D.prepare("DELETE FROM activity WHERE member_id = ?1 OR actor_id = ?1").bind(m.id),
+    D.prepare("DELETE FROM todos WHERE member_id = ?").bind(m.id),
+    D.prepare("DELETE FROM saved_messages WHERE member_id = ?").bind(m.id),
+    D.prepare("DELETE FROM cal_events WHERE member_id = ?").bind(m.id),
+    D.prepare("DELETE FROM cal_links WHERE member_id = ?").bind(m.id),
     D.prepare("UPDATE tasks SET assignee = NULL WHERE assignee = ?").bind(m.id),
     D.prepare("DELETE FROM channel_members WHERE member_id = ?").bind(m.id),
-    D.prepare("UPDATE attendance SET email = NULL, name = 'Former participant' WHERE email = ?").bind(m.email),
-    D.prepare("UPDATE meetings SET invitees = REPLACE(invitees, ?, ?) WHERE invitees LIKE ?").bind(`"${m.email}"`, `"${anon}"`, `%"${m.email}"%`),
-    D.prepare("UPDATE members SET email = ?, name = 'Former participant', org = NULL, totp_secret = NULL, totp_last = NULL, invite_hash = NULL, status = 'disabled' WHERE id = ?").bind(anon, m.id),
+    D.prepare(`UPDATE members SET email = ?, name = '${FORMER}', org = NULL, totp_secret = NULL, totp_last = NULL, invite_hash = NULL, invite_expires = NULL, invited_by = NULL,
+      title = NULL, dept = NULL, phone = NULL, location = NULL, pronouns = NULL, bio = NULL, tz = NULL, links = NULL, avatar_key = NULL, avatar_v = avatar_v + 1,
+      presence = 'auto', presence_until = NULL, status_text = NULL, status_emoji = NULL, status_until = NULL, ooo_until = NULL, ooo_note = NULL, prefs = NULL,
+      lang = 'en', last_seen = NULL, status = 'disabled' WHERE id = ?`).bind(anon, m.id),
     D.prepare("DELETE FROM sessions WHERE user_id = ?").bind(m.id),
+    D.prepare("DELETE FROM rate_limits WHERE key IN (?, ?)").bind(`login:${m.email}`, `codefail:${m.email}`),
   ]);
-  await auditFull(c as any, D, null, "meet.ws.erased", { member: m.id });
+  await auditFull(c as any, D, null, "meet.ws.erased", { member: m.id, lines: renamed.length });
   return c.json({ ok: true });
 });

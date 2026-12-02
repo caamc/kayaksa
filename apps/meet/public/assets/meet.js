@@ -41,6 +41,7 @@ const ic = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${P[n
 // ---------------------------------------------------------------- state
 const room = location.pathname.slice(1);
 import { STUDIO_DEFAULT, filterOf as studioFilter, isActive as studioActive, needsMask, drawFrame, constraints as camConstraints } from "./studio-engine.js";
+import { LANGUAGES, READ_IN } from "./langs.js";
 const QS = new URLSearchParams(location.search);
 let token = QS.get("t");
 // Cast to a screen: a TV or room display joins to show the meeting, with no camera or microphone.
@@ -51,7 +52,7 @@ if (location.search) history.replaceState(null, "", location.pathname); // keep 
 const S = {
   info: null, me: null, name: "", ws: null, ice: [], relay: false,
   local: null, micOn: true, camOn: true, screen: null, hand: false,
-  peers: new Map(), // id -> { info, pc, polite, makingOffer, ignoreOffer, streams:{cam,screens:{}}, screenIds:[], quality }
+  peers: new Map(), // id -> { info, pc, polite, makingOffer, ignoreOffer, settingAnswer, streams:{cam,screens:{}}, screenIds:[], quality }
   screens: [], // screens I am presenting (up to 4 across the whole room)
   room: {}, panel: null, unread: 0, lobby: [], chat: [], captions: [], transcript: [],
   layout: "auto", rec: null, cap: null, ended: false, leaving: false, stats: { rtt: [], loss: [] }, joinedAt: 0, retries: 0,
@@ -85,7 +86,10 @@ async function init() {
   // No invitation link: join with the Meet by Kayak account you are signed in with, if it is entitled.
   try { S.info = await api(`/api/room/${room}`); }
   catch (e) {
-    if (!token) return signInToJoin();
+    // Say what is actually in the way, and what to do about it.
+    if (e.code === "signin") return signInToJoin();
+    if (e.code === "not_invited") return fatal("This meeting hasn't been shared with you.", "You're signed in, but the host hasn't invited your account to this meeting. Ask the host to invite you, or open the guest link they sent you.", `<a class="kb primary" href="/app">Back to your workspace</a>`);
+    if (e.code === "none" || e.code === "cancelled") return fatal(e.code === "cancelled" ? "This meeting was cancelled." : "We couldn't find this meeting.", e.code === "cancelled" ? "The host cancelled it. Check with them for a new time." : "Check the address with the host: a meeting code looks like abc-defg-hij.", token ? "" : `<a class="kb" href="/app">Open Meet by Kayak</a>`);
     return fatal("We couldn't open this meeting.", e.message);
   }
   desktopBridge();
@@ -119,8 +123,9 @@ function desktopBridge() {
   DESK.prefs().then((p) => { if (p?.joinMuted) S.micOn = false; if (p?.joinCameraOff) S.camOn = false; }).catch(() => {});
 }
 
-function fatal(title, detail) {
-  app.innerHTML = `<div class="km-center"><img src="/_shared/logos/MeetByKayak_Logo_Reversed.svg" alt="Meet by Kayak" class="km-logo-big"><h1 style="font:800 1.5rem var(--display);margin:0">${esc(title)}</h1><p class="km-muted">${esc(detail)}</p></div>`;
+function fatal(title, detail, actions = "") {
+  app.innerHTML = `<div class="km-center"><img src="/_shared/logos/MeetByKayak_Logo_Reversed.svg" alt="Meet by Kayak" class="km-logo-big"><h1 style="font:800 1.5rem var(--display);margin:0">${esc(title)}</h1><p class="km-muted">${esc(detail)}</p>${actions}</div>`;
+  $("[data-reload]")?.addEventListener("click", () => location.reload()); // the page's security policy allows no inline handlers
 }
 
 // ---------------------------------------------------------------- pre-join
@@ -167,7 +172,7 @@ async function prejoin() {
     <div class="pre-video"><video id="pv" autoplay playsinline muted></video><div class="off" id="poff" hidden>Camera is off</div><div class="meter" aria-hidden="true"><i id="pm"></i></div>
       <div class="pre-bar"><button class="kc" id="pmic" aria-pressed="true" aria-label="Microphone">${ic("mic")}</button><button class="kc" id="pcam" aria-pressed="true" aria-label="Camera">${ic("cam")}</button><button class="kc" id="pstudio" aria-label="Camera studio and backgrounds" data-tip="Camera studio">${ic("sparkle")}</button></div></div>
     <div class="pre-side">
-      <span class="pill" style="justify-self:start">${isClient ? "Client meeting" : S.info.kind === "webinar" ? "Webinar" : "Kayak meeting"}${S.info.startsAt ? " · " + new Date(S.info.startsAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""}</span>
+      <span class="pill" style="justify-self:start">${isClient ? "Client meeting" : { webinar: "Webinar", townhall: "Town hall", call: "Call" }[S.info.kind] || "Kayak meeting"}${S.info.startsAt ? " · " + new Date(S.info.startsAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""}</span>
       <h1>${esc(S.info.title)}</h1>
       <p class="km-muted">Hosted by ${esc(S.info.host)}</p>
       ${S.info.name ? `<p>Joining as <b>${esc(S.info.name)}</b></p>` : `<div class="field"><label for="nm">Your name</label><input class="input" id="nm" maxlength="60" autocomplete="name" value="${esc(S.name)}" placeholder="As you'd like others to see it"></div>`}
@@ -226,16 +231,20 @@ async function prejoin() {
 // ---------------------------------------------------------------- signalling
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws/${room}?t=${encodeURIComponent(token || "")}&name=${encodeURIComponent(S.name)}`);
+  // After a dropped connection, the rejoin ticket from the last welcome takes this person straight back to
+  // their place: no second wait in the lobby, and no ghost of the old connection left on other screens.
+  const ws = new WebSocket(`${proto}://${location.host}/ws/${room}?t=${encodeURIComponent(token || "")}&name=${encodeURIComponent(S.name)}${S.rejoin ? `&rejoin=${encodeURIComponent(S.rejoin)}` : ""}`);
   S.ws = ws;
   ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
   ws.onclose = (e) => {
+    if (S.ws !== ws) return; // an older connection that has since been replaced
     clearInterval(S.ping);
-    if (S.ended || S.leaving || [4000, 4001, 4003, 4004, 4005].includes(e.code)) return;
+    if (S.ended || S.leaving || [4000, 4001, 4003, 4004, 4005, 4006].includes(e.code)) return;
     // Lost connection: tidy up and rejoin.
     for (const id of [...S.peers.keys()]) dropPeer(id);
+    S.dropped = true;
     if (S.retries++ < 8) { toast("Reconnecting…", "warn", 3000); setTimeout(connect, Math.min(1000 * 2 ** S.retries, 15000)); }
-    else fatal("You've been disconnected.", "Check your internet connection, then open the invitation link again.");
+    else { S.ended = true; if (S.rec) stopRecording(); cleanup(); fatal("You've been disconnected.", "Check your internet connection, then open the meeting again.", `<button class="kb primary" data-reload>Try again</button>`); }
   };
   ws.onopen = () => { S.retries = 0; S.ping = setInterval(() => send({ t: "ping" }), 25000); };
 }
@@ -245,9 +254,12 @@ function onMsg(m) {
   switch (m.t) {
     case "waiting": return waitingRoom(m);
     case "welcome":
-      S.me = m.you; S.room = m.room || {}; S.joinedAt ||= Date.now(); S.qa = m.qa || []; S.br = m.br || null;
+      S.me = m.you; S.room = m.room || {}; S.joinedAt ||= Date.now(); S.qa = m.qa || []; S.br = m.br || null; S.rejoin = m.rejoin || null;
       if (!$(".stage")) roomUi();
-      send({ t: "state", mic: S.micOn, cam: S.camOn, hand: false, screen: false, vc: voiceOn(), av: !!S.avatar.on });
+      // Tell the room how things really stand: after a reconnect a hand may be up and screens may be shared.
+      send({ t: "state", mic: S.micOn, cam: S.camOn, hand: S.hand, screen: S.screens.length, vc: voiceOn(), av: !!S.avatar.on });
+      if (S.rec) send({ t: "room", recording: true, rec: S.rec.id }); // still recording through the drop
+      if (S.dropped) { S.dropped = false; toast("You're back in the meeting.", "", 3000); }
       if (S.room.sfu) sfuStart();
       if (S.voice !== "natural") applyVoice().then(() => send({ t: "state", vc: voiceOn() }));
       for (const p of m.peers) addPeer(p);
@@ -273,10 +285,10 @@ function onMsg(m) {
     case "room": { const before = S.room; S.room = m.room; refreshRoom(before, m.by); return; }
     case "screenFull": { const last = S.screens[S.screens.length - 1]; if (last) stopScreen(last.id); toast(`Up to ${MAX_SCREENS} screens can be shared at once.`, "warn"); return; }
     case "muteRequest": if (S.micOn) { setMic(false); toast(`${m.by} muted you. Unmute when you're ready to speak.`); } return;
-    case "removed": S.ended = true; cleanup(); return fatal("The host removed you from this meeting.", "");
+    case "removed": S.ended = true; if (S.rec) stopRecording(); cleanup(); return fatal("The host removed you from this meeting.", "");
     case "denied": S.ended = true; cleanup(); return fatal("The host didn't admit you to this meeting.", "If you think this is a mistake, contact the host.");
     case "full": S.ended = true; cleanup(); return fatal("This meeting is full.", m.townhall ? `This town hall holds up to ${m.limit} people.` : `Meet by Kayak rooms hold up to ${m.limit} people with video. Ask the host to run it as a town hall for larger audiences.`);
-    case "ended": S.ended = true; cleanup(); return endScreen(`The meeting was ended by ${m.by}.`);
+    case "ended": S.ended = true; if (S.rec) stopRecording(); cleanup(); return endScreen(`The meeting was ended by ${m.by}.`);
     // Kayak's monthly Cloudflare Realtime limits (see usage.ts on the server)
     case "capped": S.ended = true; cleanup(); return fatal("This town hall is paused for the rest of the month.", "Kayak's monthly allowance for large meetings has been used. Ask the host to hold it as a regular meeting (up to 12 people with video).");
     case "sfuStop": { try { S.sfu?.pc.close(); } catch {} S.sfu = null; for (const x of S.peers.values()) { x.streams = { screens: {} }; x.pulled = new Map(); } render(); return void toast("Kayak's monthly allowance for town halls has been used, so this town hall's audio and video have stopped. Chat and Q&A still work.", "warn", 0); }
@@ -299,21 +311,33 @@ const together = (info) => !S.br?.open || (info.br || null) === (S.me?.br || nul
 const pcs = () => [...[...S.peers.values()].map((x) => x.pc), S.sfu?.pc].filter(Boolean);
 function addPeer(info) {
   if (S.peers.has(info.id) || info.id === S.me.id) return;
-  const x = { info, pc: null, polite: S.me.id > info.id, makingOffer: false, ignoreOffer: false, streams: { screens: {} }, screenIds: [], quality: "good", pulled: new Map() };
+  const x = { info, pc: null, polite: S.me.id > info.id, makingOffer: false, ignoreOffer: false, settingAnswer: false, streams: { screens: {} }, screenIds: [], quality: "good", pulled: new Map() };
   S.peers.set(info.id, x);
   if (S.room.sfu) return sfuSubscribe(x);
-  if (together(info)) link(x);
+  if (together(info)) pair(x);
+}
+// Two people who should be connected: ONE of them starts the connection (the one with the smaller id), and
+// the other answers. When both started at once, one had to back off its first offer, and a browser that
+// backs off before it has found its first network path can fail to find any: that pair then had no sound
+// or picture until someone rejoined. If the starter's offer hasn't come after a few seconds (their page is
+// in the background, say), the other one starts after all.
+function pair(x) {
+  clearTimeout(x.wait);
+  if (!x.polite) return link(x);
+  x.wait = setTimeout(() => { if (!x.pc && S.peers.get(x.info.id) === x && !S.room.sfu && together(x.info)) link(x); }, 4000);
 }
 function unlink(x) {
-  x.pc?.close(); x.pc = null; x.streams = { screens: {} }; x.makingOffer = false; x.ignoreOffer = false;
+  clearTimeout(x.wait);
+  x.pc?.close(); x.pc = null; x.streams = { screens: {} }; x.makingOffer = false; x.ignoreOffer = false; x.settingAnswer = false;
   const a = S.audio?.get(x.info.id); if (a) { a.srcObject = null; a.remove(); S.audio.delete(x.info.id); }
 }
 function regroup() {
   if (S.room.sfu) return;
-  for (const x of S.peers.values()) { const t = together(x.info); if (t && !x.pc) link(x); else if (!t && x.pc) unlink(x); }
+  for (const x of S.peers.values()) { const t = together(x.info); if (t && !x.pc) pair(x); else if (!t) unlink(x); }
   tuneBitrate();
 }
 function link(x) {
+  clearTimeout(x.wait);
   const info = x.info;
   const pc = new RTCPeerConnection({ iceServers: S.ice, bundlePolicy: "max-bundle" });
   x.pc = pc;
@@ -352,10 +376,16 @@ async function onSignal(from, data) {
     if (Array.isArray(data.screenIds)) x.screenIds = data.screenIds.slice(0, 4).map(String);
     else if (data.screenId !== undefined) x.screenIds = data.screenId ? [String(data.screenId)] : []; // older clients
     if (data.sdp) {
-      const collision = data.sdp.type === "offer" && (x.makingOffer || pc.signalingState !== "stable");
+      // An offer collides with ours only while ours is unanswered. While the answer to ours is being applied
+      // (x.settingAnswer) the connection still reads "have-local-offer", but it will be stable by the time a
+      // new offer is set, so that offer is taken, not ignored. (Ignoring it left the other side waiting for
+      // ever: now and then a shared screen never reached someone who joined or reconnected.)
+      const ready = !x.makingOffer && (pc.signalingState === "stable" || x.settingAnswer);
+      const collision = data.sdp.type === "offer" && !ready;
       x.ignoreOffer = !x.polite && collision;
       if (x.ignoreOffer) return;
-      await pc.setRemoteDescription(data.sdp);
+      x.settingAnswer = data.sdp.type === "answer";
+      try { await pc.setRemoteDescription(data.sdp); } finally { x.settingAnswer = false; }
       if (data.sdp.type === "offer") { await pc.setLocalDescription(); send({ t: "signal", to: from, data: { sdp: pc.localDescription, screenIds: myScreenIds() } }); }
       // A stream may have arrived before we knew it was a screen share.
       reconcileScreens(x);
@@ -370,6 +400,7 @@ async function onSignal(from, data) {
 function dropPeer(id) {
   const x = S.peers.get(id);
   if (!x) return;
+  clearTimeout(x.wait);
   x.pc?.close();
   if (S.sfu && x.pulled?.size) sfuClose([...x.pulled.values()]);
   S.peers.delete(id);
@@ -627,7 +658,9 @@ function roomUi() {
     if (e.key.toLowerCase() === "d") { e.preventDefault(); setMic(!S.micOn); }
     if (e.key.toLowerCase() === "e") { e.preventDefault(); setCam(!S.camOn); }
   });
-  window.addEventListener("beforeunload", () => { S.leaving = true; S.ws?.close(); });
+  // Closing the tab while a recording is still being saved would lose its last part: ask first.
+  window.addEventListener("beforeunload", (e) => { if (S.rec || S.saving) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("pagehide", (e) => { if (e.persisted) return; S.leaving = true; S.ws?.close(); });
   bar();
 }
 
@@ -637,12 +670,12 @@ function bar() {
   const b = $("#bar"); if (!b) return;
   b.innerHTML = `
     <button class="kc ${S.micOn ? "" : "off"}" id="bmic" data-tip="${S.micOn ? "Mute" : "Unmute"} (Ctrl+D)" aria-label="${S.micOn ? "Mute" : "Unmute"}" aria-pressed="${!S.micOn}">${ic(S.micOn ? "mic" : "micOff")}</button>
-    <button class="kc ${S.camOn ? "" : "off"}" id="bcam" data-tip="${S.camOn ? "Turn camera off" : "Turn camera on"} (Ctrl+E)" aria-label="Camera">${ic(S.camOn ? "cam" : "camOff")}</button>
+    <button class="kc ${S.camOn ? "" : "off"}" id="bcam" data-tip="${S.camOn ? "Turn camera off" : "Turn camera on"} (Ctrl+E)" aria-label="${S.camOn ? "Turn camera off" : "Turn camera on"}" aria-pressed="${!S.camOn}">${ic(S.camOn ? "cam" : "camOff")}</button>
     <button class="kc ${S.screens.length ? "on" : ""} hide-sm" id="bscr" data-tip="${S.screens.length ? `Presenting ${S.screens.length} · share more or stop` : "Share screen"}" aria-label="Share screen">${ic("screen")}${S.screens.length > 1 ? `<span class="badge">${S.screens.length}</span>` : ""}</button>
-    <button class="kc ${S.hand ? "on" : ""}" id="bhand" data-tip="${S.hand ? "Lower hand" : "Raise hand"}" aria-label="Raise hand">${ic("hand")}</button>
-    <button class="kc" id="breact" data-tip="React" aria-label="React">${ic("smile")}</button>
+    <button class="kc ${S.hand ? "on" : ""} hide-sm" id="bhand" data-tip="${S.hand ? "Lower hand" : "Raise hand"}" aria-label="${S.hand ? "Lower hand" : "Raise hand"}" aria-pressed="${S.hand}">${ic("hand")}</button>
+    <button class="kc hide-sm" id="breact" data-tip="React" aria-label="React">${ic("smile")}</button>
     <span class="sep"></span>
-    <button class="kc ${S.room.captions ? "on" : ""}" id="bcc" data-tip="${isHost() ? (S.room.captions ? "Turn captions off" : "Turn captions on") : "Transcript"}" aria-label="Captions">${ic("cc")}</button>
+    <button class="kc ${S.room.captions ? "on" : ""} hide-sm" id="bcc" data-tip="${isHost() ? (S.room.captions ? "Turn captions off" : "Turn captions on") : "Transcript"}" aria-label="Captions">${ic("cc")}</button>
     ${isHost() ? `<button class="kc ${S.rec ? "off" : ""} hide-sm" id="brec" data-tip="${S.rec ? "Stop recording" : "Record"}" aria-label="Record">${ic("rec")}</button>` : ""}
     <button class="kc" id="bchat" data-tip="Chat" aria-label="Chat">${ic("chat")}${S.unread ? `<span class="badge">${S.unread}</span>` : ""}</button>
     ${qaInBar() ? `<button class="kc ${S.panel === "qa" ? "on" : ""}" id="bqa" data-tip="Q&amp;A" aria-label="Questions and answers">${ic("qa")}${qaOpen() ? `<span class="badge">${qaOpen()}</span>` : ""}</button>` : ""}
@@ -653,13 +686,23 @@ function bar() {
   $("#bcam").onclick = () => setCam(!S.camOn);
   $("#bscr").onclick = toggleScreen;
   $("#bhand").onclick = toggleHand;
-  $("#breact").onclick = (e) => menu(e.currentTarget, ["👍", "👏", "🎉", "❤️", "😂", "🙏"].map((x) => [x, () => send({ t: "react", e: x })]), true);
-  $("#bcc").onclick = () => (isHost() ? send({ t: "room", captions: !S.room.captions }) : panel("transcript"));
+  const react = (anchor) => menu(anchor, ["👍", "👏", "🎉", "❤️", "😂", "🙏"].map((x) => [x, () => send({ t: "react", e: x })]), true);
+  const captions = () => (isHost() ? send({ t: "room", captions: !S.room.captions }) : panel("transcript"));
+  $("#breact").onclick = (e) => react(e.currentTarget);
+  $("#bcc").onclick = captions;
   $("#brec") && ($("#brec").onclick = () => (S.rec ? stopRecording() : startRecording()));
   $("#bchat").onclick = () => panel("chat");
   $("#bqa") && ($("#bqa").onclick = () => panel("qa"));
   $("#bppl").onclick = () => panel("people");
+  // On a phone, the controls that don't fit on the bar are the first things in More.
+  const phone = !$("#bhand").offsetParent;
   $("#bmore").onclick = (e) => menu(e.currentTarget, [
+    ...(phone ? [
+      [`${ic("hand")} ${S.hand ? "Lower hand" : "Raise hand"}`, toggleHand],
+      [`${ic("smile")} React`, () => setTimeout(() => react($("#bmore")), 0)],
+      [`${ic("cc")} ${isHost() ? (S.room.captions ? "Turn captions off" : "Turn captions on") : "Captions and transcript"}`, captions],
+      ...(isHost() ? [[`${ic("rec")} ${S.rec ? "Stop recording" : "Record"}`, () => (S.rec ? stopRecording() : startRecording())]] : []),
+    ] : []),
     [`${ic("layout")} ${S.layout === "speaker" ? "Grid view" : "Speaker view"}`, () => { S.layout = S.layout === "speaker" ? "auto" : "speaker"; render(); }],
     [`${ic("notes")} Notes.AI transcript`, () => panel("transcript")],
     ...(qaInBar() ? [] : [[`${ic("qa")} Q&amp;A`, () => panel("qa")]]),
@@ -705,6 +748,7 @@ function refreshRoom(before = {}, by) {
   if (S.room.captions && !before.captions) { toast(`Captions are on. Speech is transcribed on Kayak's own servers and kept as the meeting transcript.${S.capLang ? ` Captions are shown in ${langName(S.capLang)}; change it under Transcript.` : ""}`, "", 8000); startCaptions(); }
   if (!S.room.captions && before.captions) { toast("Captions are off."); stopCaptions(); }
   if (S.room.locked !== before.locked && by) toast(S.room.locked ? `${by} locked the meeting. New guests wait to be admitted.` : `${by} unlocked the meeting.`);
+  if (S.room.lobby !== before.lobby && by && isHost() && before.lobby !== undefined) toast(S.room.lobby ? "Guests now wait in the lobby until a host admits them." : "Guests now join directly.");
   bar();
 }
 
@@ -862,7 +906,7 @@ function renderPanel() {
   } else if (S.panel === "people") {
     const ppl = [{ id: S.me.id, name: S.name + " (you)", role: S.me.role, mic: S.micOn, hand: S.hand, me: true, av: S.avatar.on, vc: voiceOn() }, ...[...S.peers.values()].map((x) => x.info)];
     s.innerHTML = head(`People (${ppl.length})`) + `<div class="body">
-      ${isHost() && S.lobby.length ? `<div class="lobbybox"><b>Waiting to join (${S.lobby.length})</b>${S.lobby.map((l) => `<div class="person"><div class="who"><b>${esc(l.name)}</b>${l.email ? `<small>${esc(l.email)}</small>` : ""}</div><div class="acts"><button class="kb sm primary" data-admit="${l.id}">Admit</button><button class="kb sm" data-deny="${l.id}">Deny</button></div></div>`).join("")}${S.lobby.length > 1 ? `<button class="kb sm" id="admitall">Admit everyone</button>` : ""}</div>` : ""}
+      ${isHost() && S.lobby.length ? `<div class="lobbybox"><b>Waiting to join (${S.lobby.length})</b>${S.lobby.map((l) => `<div class="person"><div class="who"><b>${esc(l.name)}</b>${l.email ? `<small>${esc(l.email)}</small>` : ""}${l.note === "removed" ? `<small>Removed from this meeting earlier</small>` : ""}</div><div class="acts"><button class="kb sm primary" data-admit="${l.id}">Admit</button><button class="kb sm" data-deny="${l.id}">Deny</button></div></div>`).join("")}${S.lobby.length > 1 ? `<button class="kb sm" id="admitall">Admit everyone</button>` : ""}</div>` : ""}
       ${ppl.map((p) => `<div class="person"><span class="av" style="width:34px;height:34px;border-radius:50%;background:#17807E;display:grid;place-items:center;font-weight:700;flex:none">${esc(initials(p.name))}</span><div class="who"><b>${esc(p.name)}</b><small>${p.role === "host" ? "Host" : p.role === "guest" ? "Guest" : "Kayak"}${p.hand ? " · ✋" : ""}${S.br?.open ? ` · ${esc(roomName(p.me ? S.me.br : p.br))}` : ""}${p.av ? " · Avatar" : ""}${p.vc ? " · Voice changed" : ""}</small></div>
         <span aria-label="${p.mic ? "Microphone on" : "Muted"}">${ic(p.mic ? "mic" : "micOff")}</span>
         ${isHost() && !p.me ? `<div class="acts"><button class="kb sm" data-pm="${p.id}" aria-label="More for ${esc(p.name)}">${ic("more")}</button></div>` : ""}</div>`).join("")}
@@ -871,7 +915,7 @@ function renderPanel() {
     $$("[data-deny]", s).forEach((b) => (b.onclick = () => send({ t: "deny", id: b.dataset.deny })));
     $("#admitall") && ($("#admitall").onclick = () => send({ t: "admitAll" }));
     $$("[data-pm]", s).forEach((b) => (b.onclick = () => { const p = S.peers.get(b.dataset.pm)?.info; menu(b, [["Ask to unmute / mute", () => send({ t: "mute", id: p.id })], ...(p.role === "member" ? [["Make co-host", () => send({ t: "host", id: p.id })]] : []), ["Remove from meeting", () => send({ t: "remove", id: p.id })]]); }));
-    $("#invite").onclick = () => { navigator.clipboard.writeText(location.origin + location.pathname).then(() => toast("Meeting address copied. Invited people still need their own invitation link from the Kayak portal.")).catch(() => toast(location.origin + location.pathname)); };
+    $("#invite").onclick = () => { navigator.clipboard.writeText(location.origin + location.pathname).then(() => toast("Meeting address copied. People you invited join with their Meet by Kayak account; guests need the guest link.")).catch(() => toast(location.origin + location.pathname)); };
   } else if (S.panel === "transcript") {
     const langs = {}; for (const m of S.transcript) if (m.lang) langs[m.lang] = (langs[m.lang] || 0) + 1;
     s.innerHTML = head(`${ic("notes")} Notes.AI`) + `<div class="body" id="tb">
@@ -880,7 +924,7 @@ function renderPanel() {
       ${Object.keys(langs).length ? `<div class="langs">${Object.entries(langs).sort((a, b) => b[1] - a[1]).map(([l, n]) => `<span class="lchip">${esc(langName(l))} · ${n}</span>`).join("")}</div>` : ""}
       <label class="row" style="display:grid;gap:4px;font-size:.9rem" for="ten">Show captions in<select class="input" id="ten" style="min-height:38px">${capOptions()}</select></label>
       ${S.transcript.length ? S.transcript.map((m) => `<p class="tline"><b>${esc(m.name)}</b> <span class="lchip sm" title="Detected language${m.conf != null ? ` · ${Math.round(m.conf * 100)}% sure` : ""}">${esc(langName(m.lang))}</span><br>${esc(capText(m) || m.text)}${capText(m) ? `<br><small class="km-muted">${esc(m.text)}</small>` : ""}</p>`).join("") : `<p class="km-muted">${S.room.captions ? "Waiting for someone to speak…" : isHost() ? "Turn on captions to start Notes.AI. Everyone will see a notice." : "Captions are off. The host can turn them on."}</p>`}
-      ${isHost() ? `<button class="kb sm" id="notesdl">${ic("dl")} Download the evidence record</button><p class="km-muted" style="font-size:.8rem;margin:0">Time-stamped (UTC), with speaker, detected language and confidence, and a SHA-256 fingerprint logged by Kayak.</p>` : ""}</div>`;
+      ${isHost() ? `<button class="kb sm" id="notesdl">${ic("dl")} Download the transcript record</button><p class="km-muted" style="font-size:.8rem;margin:0">Time-stamped (UTC), with speaker, detected language and confidence, and a SHA-256 fingerprint logged by Kayak.</p>` : ""}</div>`;
     const b = $("#tb"); b.scrollTop = b.scrollHeight;
     $("#ten").onchange = (e) => setCapLang(e.target.value);
     $("#notesdl") && ($("#notesdl").onclick = downloadNotes);
@@ -888,9 +932,10 @@ function renderPanel() {
   else if (S.panel === "rooms") renderRooms(s, head);
   $("#pclose").onclick = () => panel(S.panel);
 }
-const LANGS = { en: "English", hi: "Hindi", bn: "Bengali", mr: "Marathi", te: "Telugu", ta: "Tamil", gu: "Gujarati", ur: "Urdu", kn: "Kannada", ml: "Malayalam", pa: "Punjabi", or: "Odia", as: "Assamese", ne: "Nepali", sd: "Sindhi", si: "Sinhala", ar: "Arabic", fr: "French", de: "German", es: "Spanish", it: "Italian", pt: "Portuguese", nl: "Dutch", ru: "Russian", uk: "Ukrainian", pl: "Polish", tr: "Turkish", fa: "Persian", he: "Hebrew", el: "Greek", sv: "Swedish", da: "Danish", fi: "Finnish", no: "Norwegian", cs: "Czech", ro: "Romanian", hu: "Hungarian", ja: "Japanese", zh: "Chinese", ko: "Korean", id: "Indonesian", ms: "Malay", th: "Thai", vi: "Vietnamese", tl: "Filipino", sw: "Swahili", am: "Amharic", ha: "Hausa", yo: "Yoruba", zu: "Zulu" };
+// Languages a person can read captions and chat in (the shared list in langs.js).
+const LANGS = Object.fromEntries(READ_IN.map((k) => [k, LANGUAGES[k]]));
 const capOptions = () => `<option value="" ${!S.capLang ? "selected" : ""}>As spoken (no translation)</option>` + Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${S.capLang === k ? "selected" : ""}>${v}</option>`).join("");
-const langName = (l) => LANGS[l] || (l ? l.toUpperCase() : "translated");
+const langName = (l) => LANGUAGES[l] || (l ? l.toUpperCase() : "translated");
 const looksEnglish = (t) => /^[\x00-\x7F\u2018-\u201D\u2026\u20B9]*$/.test(t) && !/\b(hai|nahi|kya|aap|merci|bonjour|gracias|danke)\b/i.test(t);
 function setCapLang(lang) {
   S.capLang = LANGS[lang] ? lang : "";
@@ -966,7 +1011,8 @@ async function flushCaption(cap) {
   try {
     const r = await api(`/api/transcribe/${room}${S.myLang ? `?hint=${S.myLang}` : ""}`, { method: "POST", body: new Blob([wav], { type: "audio/wav" }) });
     if (r.lang && (r.conf == null || r.conf >= 0.7)) S.myLang = r.lang;
-    if (r.text) send({ t: "caption", text: r.text, en: r.en || null, lang: r.lang || null, conf: r.conf ?? null });
+    // The receipt (sig) is what lets the room show this line and write it to the transcript.
+    if (r.text) send({ t: "caption", text: r.text, en: r.en || null, lang: r.lang || null, conf: r.conf ?? null, exp: r.exp, sig: r.sig });
     capStatus("ok");
   }
   catch (e) {
@@ -985,7 +1031,7 @@ async function startRecording() {
     const g = canvas.getContext("2d");
     const ac = new AudioContext(); const dest = ac.createMediaStreamDestination();
     const added = new Set();
-    const rec = { id: r.id, part: 1, size: 0, queue: [], buf: [], bufSize: 0, tiles: () => [], ac, dest,
+    const rec = { id: r.id, partSize: r.partSize || 5 * 1024 * 1024, part: 1, buf: [], bufSize: 0, tiles: () => [], ac, dest,
       addStream(st) { const t = st?.getAudioTracks()[0]; if (!t || added.has(t.id)) return; added.add(t.id); try { ac.createMediaStreamSource(new MediaStream([t])).connect(dest); } catch {} } };
     rec.addStream(S.local); for (const st of S.screens) rec.addStream(st);
     for (const x of S.peers.values()) { rec.addStream(x.streams.cam); for (const st of Object.values(x.streams.screens)) rec.addStream(st); }
@@ -1008,40 +1054,60 @@ async function startRecording() {
     const stream = new MediaStream([...canvas.captureStream(20).getVideoTracks(), ...dest.stream.getAudioTracks()]);
     const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m));
     rec.mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 });
-    rec.mr.ondataavailable = (e) => { if (!e.data.size) return; rec.buf.push(e.data); rec.bufSize += e.data.size; if (rec.bufSize >= 6 * 1024 * 1024) flushRec(rec); };
+    rec.mr.ondataavailable = (e) => { if (!e.data.size) return; rec.buf.push(e.data); rec.bufSize += e.data.size; if (rec.bufSize >= rec.partSize) cutParts(rec); };
     rec.mr.start(4000);
     S.rec = rec;
     render();
-    send({ t: "room", recording: true });
+    send({ t: "room", recording: true, rec: rec.id });
   } catch (e) { toast(e.message || "Recording couldn't start.", "warn"); }
 }
-function flushRec(rec, last = false) {
-  if (!rec.buf.length) return rec.chain || Promise.resolve();
-  const blob = new Blob(rec.buf, { type: "video/webm" }); rec.buf = []; rec.bufSize = 0;
+// Storage joins the parts of a recording only when every part except the last is exactly the same size.
+// So what has been recorded is cut into parts of exactly rec.partSize bytes; whatever is left over waits
+// for more, or goes up as the last part when the recording stops.
+function cutParts(rec, last = false) {
+  let all = new Blob(rec.buf, { type: "video/webm" });
+  while (all.size >= rec.partSize) { uploadPart(rec, all.slice(0, rec.partSize), false); all = all.slice(rec.partSize); }
+  if (last && all.size) { uploadPart(rec, all, true); all = new Blob([]); }
+  rec.buf = all.size ? [all] : []; rec.bufSize = all.size;
+  return rec.chain || Promise.resolve();
+}
+function uploadPart(rec, blob, last) {
   const n = rec.part++;
   const put = async () => {
+    if (rec.closed) return;
     for (let i = 0; i < 4; i++) {
-      const r = await fetch(`/api/rec/${room}/${rec.id}/${n}`, { method: "PUT", headers: { "X-Meet-Token": token || "" }, body: blob }).catch(() => null);
+      const r = await fetch(`/api/rec/${room}/${rec.id}/${n}${last ? "?last=1" : ""}`, { method: "PUT", headers: { "X-Meet-Token": token || "" }, body: blob }).catch(() => null);
       if (r?.ok) return;
-      if (r && r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) break; // a refusal won't change on retry
+      if (r?.status === 404) {
+        // Closed on the server while this page was cut off for several minutes: everything sent before that is saved.
+        rec.closed = true;
+        return void toast("This recording was closed while you were disconnected. What was recorded until then is saved. Start a new recording to carry on.", "warn", 0);
+      }
+      if (r && r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) { rec.refused = (await r.json().catch(() => ({}))).error || ""; break; } // a refusal won't change on retry
       await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
     }
     rec.lost = (rec.lost || 0) + 1;
-    toast(`Part ${n} of the recording could not be uploaded after several tries, so about ${Math.round(blob.size / 200000)} seconds will be missing. Check your connection.`, "warn", 10000);
+    toast(rec.refused || `Part ${n} of the recording could not be uploaded after several tries, so about ${Math.round(blob.size / 200000)} seconds will be missing. Check your connection.`, "warn", 10000);
   };
   rec.chain = (rec.chain || Promise.resolve()).then(put);
   return rec.chain;
 }
+// Stops the recording and saves it. Runs whenever recording must end: the host presses Stop or leaves, the
+// meeting is ended for everyone, or the connection is lost for good. Safe to call twice.
 async function stopRecording() {
   const rec = S.rec; if (!rec) return;
-  S.rec = null; bar();
+  S.rec = null; S.saving = rec; bar();
   send({ t: "room", recording: false });
-  await new Promise((ok) => { rec.mr.onstop = ok; rec.mr.stop(); });
+  await new Promise((ok) => { const t = setTimeout(ok, 4000); rec.mr.onstop = () => { clearTimeout(t); ok(); }; try { rec.mr.stop(); } catch { ok(); } });
   clearInterval(rec.timer);
-  await flushRec(rec, true);
-  try { await api(`/api/rec/${room}/${rec.id}/finish`, { method: "POST" }); toast(rec.lost ? `Recording saved, with ${rec.lost} part${rec.lost === 1 ? "" : "s"} missing. Find it in Kayak Meet on the internal portal.` : "Recording saved. Find it in Kayak Meet on the internal portal."); }
+  await cutParts(rec, true);
+  try {
+    if (!rec.closed) await api(`/api/rec/${room}/${rec.id}/finish`, { method: "POST" });
+    if (!rec.closed) toast(rec.lost ? `Recording saved, with ${rec.lost} part${rec.lost === 1 ? "" : "s"} missing. Find it in Kayak Meet on the internal portal.` : "Recording saved. Find it in Kayak Meet on the internal portal.", "", 8000);
+  }
   catch (e) { toast(`The recording was NOT saved. ${e.message}`, "warn", 0); }
-  rec.ac.close();
+  S.saving = null;
+  try { rec.ac.close(); } catch {}
 }
 
 // ---------------------------------------------------------------- connection quality
@@ -1233,11 +1299,11 @@ const qaInBar = () => ["webinar", "townhall"].includes(S.room.kind || S.info?.ki
 const qaOpen = () => S.qa.filter((q) => q.status === "open" || q.status === "live").length;
 function qaNotify(before) {
   const old = new Set(before.map((q) => q.id));
-  for (const q of S.qa) if (!old.has(q.id) && q.mine !== S.me.id && isHost()) toast(`New question${q.name ? ` from ${q.name}` : ""}: ${q.text.slice(0, 90)}`, "", 6000);
+  for (const q of S.qa) if (!old.has(q.id) && !q.mine && isHost()) toast(`New question${q.name ? ` from ${q.name}` : ""}: ${q.text.slice(0, 90)}`, "", 6000);
   const live = S.qa.find((q) => q.status === "live");
   const wasLive = before.find((q) => q.status === "live");
   if (live && live.id !== wasLive?.id && !isHost()) toast(`Now answering: ${live.text.slice(0, 100)}`, "", 8000);
-  for (const q of S.qa) { const b = before.find((x) => x.id === q.id); if (q.mine === S.me.id && b && b.status !== q.status && q.status === "answered") toast("Your question was answered."); }
+  for (const q of S.qa) { const b = before.find((x) => x.id === q.id); if (q.mine && b && b.status !== q.status && q.status === "answered") toast("Your question was answered."); }
 }
 function drawLiveQ() {
   const stage = $(".stage"); if (!stage) return;
@@ -1253,8 +1319,8 @@ function renderQa(s, head) {
   s.innerHTML = head(`Q&amp;A (${qaOpen()} open)`) + `<div class="body" id="qab">
     ${list.length ? list.map((q) => `<div class="q ${q.status}"><div class="qh"><b>${esc(q.name || "Anonymous")}</b><time>${new Date(q.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>${q.status !== "open" ? `<span class="qs">${q.status === "live" ? "Answering now" : q.status === "answered" ? "Answered" : "Dismissed"}</span>` : ""}</div>
       <p>${linkify(esc(q.text))}</p>${q.answer ? `<p class="qa-ans"><b>Answer</b> ${linkify(esc(q.answer))}</p>` : ""}
-      <div class="qa-acts"><button class="kb sm ${q.voters.includes(S.me.id) ? "on" : ""}" data-up="${q.id}" ${q.mine === S.me.id ? "disabled" : ""} aria-label="Upvote">${ic("up")} ${q.votes}</button>
-      ${isHost() ? `${q.status !== "live" ? `<button class="kb sm" data-qs="live" data-q="${q.id}">Answer live</button>` : ""}<button class="kb sm" data-qw="${q.id}">Type answer</button>${q.status !== "answered" ? `<button class="kb sm" data-qs="answered" data-q="${q.id}">Done</button>` : ""}${q.status !== "dismissed" ? `<button class="kb sm" data-qs="dismissed" data-q="${q.id}">Dismiss</button>` : `<button class="kb sm" data-qs="open" data-q="${q.id}">Reopen</button>`}` : q.mine === S.me.id && q.status === "open" ? `<button class="kb sm" data-qs="deleted" data-q="${q.id}">Delete</button>` : ""}</div></div>`).join("")
+      <div class="qa-acts"><button class="kb sm ${q.voted ? "on" : ""}" data-up="${q.id}" ${q.mine ? "disabled" : ""} aria-label="Upvote" aria-pressed="${!!q.voted}">${ic("up")} ${q.votes}</button>
+      ${isHost() ? `${q.status !== "live" ? `<button class="kb sm" data-qs="live" data-q="${q.id}">Answer live</button>` : ""}<button class="kb sm" data-qw="${q.id}">Type answer</button>${q.status !== "answered" ? `<button class="kb sm" data-qs="answered" data-q="${q.id}">Done</button>` : ""}${q.status !== "dismissed" ? `<button class="kb sm" data-qs="dismissed" data-q="${q.id}">Dismiss</button>` : `<button class="kb sm" data-qs="open" data-q="${q.id}">Reopen</button>`}` : q.mine && q.status === "open" ? `<button class="kb sm" data-qs="deleted" data-q="${q.id}">Delete</button>` : ""}</div></div>`).join("")
       : `<p class="km-muted">No questions yet. ${isHost() ? "Questions from attendees appear here; the most upvoted rise to the top." : "Ask the first one."}</p>`}</div>
     <form id="qaf" class="qaf"><textarea class="input" id="qai" maxlength="500" rows="2" placeholder="Ask a question" aria-label="Your question"></textarea><div><label class="tg"><input type="checkbox" id="qaanon"> Ask anonymously</label><button class="kb primary sm">Ask</button></div></form>`;
   $$("[data-up]", s).forEach((b) => (b.onclick = () => send({ t: "qaVote", id: b.dataset.up })));
@@ -1304,6 +1370,7 @@ function swapAudio(oldT, newT) {
   if (oldT) S.local.removeTrack(oldT);
   if (newT) { newT.enabled = S.micOn; S.local.addTrack(newT); }
   for (const pc of pcs()) for (const sd of pc.getSenders()) if (oldT && sd.track === oldT) sd.replaceTrack(newT);
+  S.rec?.addStream(S.local);
 }
 async function applyVoice() {
   if (S.voice === "natural") return stopVoice();

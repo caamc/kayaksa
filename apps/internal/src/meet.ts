@@ -21,6 +21,7 @@ const key = (c: any): string => {
   return c.env.MEET_SIGNING_KEY;
 };
 const canManage = (u: User, m: any) => m.created_by === u.id || m.host_email === u.email || atLeast(u, "admin");
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 async function staffLink(c: any, m: any, u: User) {
   const role: MeetRole = canManage(u, m) ? "host" : "member";
@@ -37,8 +38,8 @@ meet.get("/", async (c) => {
   const D = db(c);
   const now = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const [up, recent, stats] = await D.batch([
-    D.prepare("SELECT * FROM meetings WHERE status IN ('scheduled','live') AND (starts_at IS NULL OR starts_at >= ? OR status = 'live') ORDER BY COALESCE(starts_at, created_at) LIMIT 50").bind(now),
-    D.prepare("SELECT * FROM meetings WHERE status = 'ended' ORDER BY ended_at DESC LIMIT 30"),
+    D.prepare("SELECT * FROM meetings WHERE status IN ('scheduled','live') AND kind != 'call' AND (starts_at IS NULL OR starts_at >= ? OR status = 'live') ORDER BY COALESCE(starts_at, created_at) LIMIT 50").bind(now),
+    D.prepare("SELECT * FROM meetings WHERE status = 'ended' AND kind != 'call' ORDER BY ended_at DESC LIMIT 30"),
     D.prepare("SELECT COUNT(*) n, ROUND(AVG(overall),2) avg FROM feedback WHERE at >= ?").bind(new Date(Date.now() - 30 * DAY).toISOString()),
   ]);
   return c.json({ upcoming: up.results, recent: recent.results, feedback: stats.results[0] });
@@ -88,21 +89,29 @@ meet.post("/:id/invite", async (c) => {
   const list: string[] = JSON.parse(m.invitees || "[]");
   if (!list.length) return c.json({ error: "Add invitees to the meeting first." }, 400);
   const when = m.starts_at ? new Date(m.starts_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full", timeStyle: "short" }) + " IST" : "now";
+  // The title and the sender's name are people's own words: escaped before they go into the email's HTML.
   let sent = 0;
+  const failed: string[] = [];
   for (const e of list) {
     const link = e.endsWith("@kayaksa.com") ? `${MEET_URL}/${m.id}` : await guestLink(c, m, e);
-    const intro = `${u.name || u.email} invites you to <b>${m.title}</b> on Kayak Meet.<br><br><b>When:</b> ${when}<br><b>Length:</b> ${m.duration_min} minutes<br><br>Open the link in Chrome, Edge, Safari or Firefox on a computer or phone; nothing to install. Audio and video are encrypted end to end.${e.endsWith("@kayaksa.com") ? "<br><br>Kayak colleagues: open the meeting from Kayak Meet in the internal portal to join with your own link." : ""}`;
-    if (await sendMail(c.env, e, `Invitation: ${m.title}`, mailHtml({ site: "MEET", title: m.title, intro, action: { label: "Join the meeting", url: e.endsWith("@kayaksa.com") ? "https://internal.kayaksa.com/app#/meet/" + m.id : link }, outro: "This link is personal to you. Please don't forward it." }))) sent++;
+    const intro = `${esc(u.name || u.email)} invites you to <b>${esc(m.title)}</b> on Kayak Meet.<br><br><b>When:</b> ${when}<br><b>Length:</b> ${m.duration_min} minutes<br><br>Open the link in Chrome, Edge, Safari or Firefox on a computer or phone; nothing to install. Audio and video are encrypted.${e.endsWith("@kayaksa.com") ? "<br><br>Kayak colleagues: open the meeting from Kayak Meet in the internal portal to join with your own link." : ""}`;
+    // sendMail answers { sent, error }: count an invitation only when the email provider accepted it.
+    const r = await sendMail(c.env, e, `Invitation: ${m.title}`, mailHtml({ site: "MEET", title: m.title, intro, action: { label: "Join the meeting", url: e.endsWith("@kayaksa.com") ? "https://internal.kayaksa.com/app#/meet/" + m.id : link }, outro: "This link is personal to you. Please don't forward it." }));
+    if (r.sent) sent++; else failed.push(e);
   }
-  await audit(c, c.env.DB, u.id, "meet.invited", { id: m.id, sent });
-  return c.json({ ok: true, sent });
+  await audit(c, c.env.DB, u.id, "meet.invited", { id: m.id, sent, failed: failed.length });
+  if (!sent) return c.json({ error: "None of the invitations could be sent. Copy the guest link and send it yourself.", sent, failed }, 502);
+  return c.json({ ok: true, sent, failed });
 });
 
 meet.post("/:id/cancel", async (c) => {
   const u = c.get("user");
   const m = await db(c).prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first<any>();
   if (!m || !canManage(u, m)) return c.json({ error: "Only the host can cancel this meeting." }, 403);
-  await db(c).prepare("UPDATE meetings SET status = 'cancelled' WHERE id = ?").bind(m.id).run();
+  // Only a meeting that has not started can be cancelled. One in progress is ended from inside the meeting,
+  // and one that has finished keeps its record (attendance, transcript, minutes, recordings).
+  if (m.status !== "scheduled") return c.json({ error: m.status === "live" ? "This meeting is in progress. End it from inside the meeting." : m.status === "cancelled" ? "This meeting is already cancelled." : "This meeting has finished, so it can't be cancelled. Its record is kept." }, 409);
+  await db(c).prepare("UPDATE meetings SET status = 'cancelled' WHERE id = ? AND status = 'scheduled'").bind(m.id).run();
   await audit(c, c.env.DB, u.id, "meet.cancelled", { id: m.id });
   return c.json({ ok: true });
 });

@@ -459,7 +459,7 @@ export function install(K) {
     { id: "learn", name: "Kayak Learn", by: "Kayak", logo: "L", color: "#9C630E", url: "https://learn.kayaksa.com", desc: "Share courses, see your progress and get reminders for live sessions.", state: "link" },
     { id: "graphiq", name: "Kayak GraphIQ", by: "Kayak", logo: "G", color: "#0E2F3C", url: "https://graphiq.kayaksa.com", desc: "Call-record analysis and link charts for investigation teams. Kayak team members with access only.", state: "link", emp: true },
     { id: "whatsapp", name: "WhatsApp Business", by: "Meta, via Kayak", logo: "W", color: "#25D366", desc: "Reply to clients' WhatsApp Business messages from a Meet channel. Needs Kayak's WhatsApp Business Platform account (Meta Business verification and a registered number).", state: "setup" },
-    { id: "kayakai", name: "Kayak AI", by: "Kayak", logo: "★", color: "#EE9B1E", desc: "Recaps, translation into 45 languages, Notes.AI and meeting minutes. Built in.", state: "built-in" },
+    { id: "kayakai", name: "Kayak AI", by: "Kayak", logo: "★", color: "#EE9B1E", desc: "Recaps, translation into over 100 languages, Notes.AI and meeting minutes. Built in.", state: "built-in" },
   ];
   const INTEGRATIONS = [
     { id: "outlook", name: "Outlook / Microsoft 365 calendar", desc: "Two-way sync of meetings with your Outlook calendar.", action: () => K.calendarDialog(), state: "Connect" },
@@ -529,9 +529,9 @@ export function install(K) {
           <div class="fld"><label for="pph">Phone</label><input id="pph" maxlength="30" value="${esc(p.phone)}" inputmode="tel" placeholder="+91 …"><small>Shown to Kayak colleagues and people you share a conversation with.</small></div>
           <div class="fld"><label for="pl">Location</label><input id="pl" maxlength="80" value="${esc(p.location)}" placeholder="e.g. Mumbai"></div>
           <div class="fld"><label for="pz">Time zone</label><select id="pz"><option value="">Not shown</option>${(Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : ["Asia/Kolkata", "Asia/Dubai", "Europe/London", "America/New_York", "Asia/Singapore"]).map((z) => `<option ${p.tz === z ? "selected" : ""}>${z}</option>`).join("")}</select></div>
-          <div class="fld"><label>Email</label><input value="${esc(p.email || "")}" disabled><small>Your sign-in email can't be changed here.</small></div></div>
+          <div class="fld"><label for="pe">Email</label><input id="pe" value="${esc(p.email || "")}" disabled><small>Your sign-in email can't be changed here.</small></div></div>
           <div class="fld"><label for="pb">About me</label><textarea id="pb" maxlength="500" placeholder="A line or two about what you work on.">${esc(p.bio)}</textarea></div>
-          <div class="fld"><label>Links</label><div id="pk">${[0, 1, 2].map((i) => `<div class="row"><input data-ll="${i}" maxlength="40" placeholder="Label (e.g. LinkedIn)" value="${esc(p.links[i]?.label || "")}"><input data-lu="${i}" maxlength="300" placeholder="https://…" value="${esc(p.links[i]?.url || "")}"></div>`).join("")}</div></div>
+          <div class="fld"><label id="pkl">Links</label><div id="pk" role="group" aria-labelledby="pkl">${[0, 1, 2].map((i) => `<div class="row"><input data-ll="${i}" maxlength="40" aria-label="Link ${i + 1}: label" placeholder="Label (e.g. LinkedIn)" value="${esc(p.links[i]?.label || "")}"><input data-lu="${i}" maxlength="300" aria-label="Link ${i + 1}: address" placeholder="https://…" value="${esc(p.links[i]?.url || "")}"></div>`).join("")}</div></div>
           <div class="foot"><button class="btn" type="button" id="pv">Preview my profile</button><button class="btn p">Save profile</button></div></form>`;
       $("#ph").onclick = photoPick;
       $("#phx") && ($("#phx").onclick = async () => { await xapi("/avatar", { method: "DELETE" }); await K.refreshPeople(); toast("Photo removed."); PAGES.profile(b); });
@@ -614,7 +614,7 @@ export function install(K) {
     async accessibility(b) {
       b.innerHTML = `<h2 class="set-h">Accessibility</h2>
         ${card("Seeing", tog("highContrast", "High contrast", "Stronger borders and text.") + tog("reduceMotion", "Reduce motion", "Turns off animations.") + `<label class="sr"><span><b>Zoom</b><small>${MOD}+= and ${MOD}+- work everywhere.</small></span><span class="row"><button class="btn sm" data-z="out" aria-label="Zoom out">−</button><button class="btn sm" data-z="reset">Reset</button><button class="btn sm" data-z="in" aria-label="Zoom in">+</button></span></label>`)}
-        ${card("Hearing", tog("captionsDefault", "Turn on live captions when I join a meeting", "Captions are transcribed on Kayak's servers in 14 Indian languages and English.") + `<label class="sr"><span><b>Caption size</b></span><input type="range" min="80" max="180" step="10" data-k="captionSize" value="${S.xp.captionSize}" aria-label="Caption size"></label>`)}
+        ${card("Hearing", tog("captionsDefault", "Turn on live captions when I join a meeting", "Captions are transcribed on Kayak's servers in 75+ languages, including 14 Indian languages.") + `<label class="sr"><span><b>Caption size</b></span><input type="range" min="80" max="180" step="10" data-k="captionSize" value="${S.xp.captionSize}" aria-label="Caption size"></label>`)}
         ${card("Keyboard", tog("keyboardHints", "Show keyboard shortcuts in tooltips") + `<button class="btn sm" id="ks">${ic("keyboard")} See all shortcuts</button>`)}`;
       $$("[data-z]", b).forEach((x) => (x.onclick = () => zoom(x.dataset.z)));
       $("#ks").onclick = shortcutsDialog;

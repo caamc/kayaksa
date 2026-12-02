@@ -199,7 +199,9 @@ people.post("/activity/read", async (c) => {
 // Activity older than 90 days is deleted by the daily clean-up.
 export async function pruneActivity(env: Env) {
   await env.DB.prepare("DELETE FROM activity WHERE at < ?").bind(new Date(Date.now() - 90 * 864e5).toISOString()).run();
-  await env.DB.prepare("UPDATE calls SET state = 'missed', ended_at = ? WHERE state = 'ringing' AND started_at < ?").bind(now(), new Date(Date.now() - 120_000).toISOString()).run();
+  const stale = new Date(Date.now() - 120_000).toISOString();
+  await env.DB.prepare("UPDATE meetings SET status = 'cancelled', ended_at = ?1 WHERE kind = 'call' AND status = 'scheduled' AND id IN (SELECT room FROM calls WHERE state = 'ringing' AND started_at < ?2)").bind(now(), stale).run();
+  await env.DB.prepare("UPDATE calls SET state = 'missed', ended_at = ? WHERE state = 'ringing' AND started_at < ?").bind(now(), stale).run();
 }
 
 // ------------------------------------------------------------------ Meet Calls (internet / VoIP calls)
@@ -217,7 +219,8 @@ people.post("/calls", async (c) => {
   const room = newRoomId(), id = crypto.randomUUID().replace(/-/g, "").slice(0, 16), video = b.video ? 1 : 0;
   const title = ppl.length === 1 ? `Call: ${m.name} and ${ppl[0].name}` : `Group call with ${m.name}`;
   await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at, channel_id) VALUES (?,?,'meeting',?,?,NULL,60,0,?,'scheduled',?,?,NULL)")
+    // A call's room is a meeting of kind 'call': listed under Calls, never among scheduled meetings.
+    c.env.DB.prepare("INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at, channel_id) VALUES (?,?,'call',?,?,NULL,60,0,?,'scheduled',?,?,NULL)")
       .bind(room, title, m.email, m.name, JSON.stringify(ppl.map((p) => p.email)), m.id, now()),
     c.env.DB.prepare("INSERT INTO calls (id, room, caller_id, video, started_at) VALUES (?,?,?,?,?)").bind(id, room, m.id, video, now()),
     c.env.DB.prepare("INSERT INTO call_parties (call_id, member_id, state) VALUES (?,?,'joined')").bind(id, m.id),
@@ -226,6 +229,10 @@ people.post("/calls", async (c) => {
   await auditFull(c as any, c.env.DB, m.id, "meet.call.started", { call: id, to: ppl.length, video });
   return c.json({ id, room, url: `/${room}` });
 });
+/** A call that nobody will take any more (declined, missed, hung up before an answer) closes its room,
+ *  unless someone is in it. The room can then not be opened later from the call history or a copied address. */
+const closeRoom = (env: Env, room: string) => env.DB.prepare("UPDATE meetings SET status = 'cancelled', ended_at = ? WHERE id = ? AND kind = 'call' AND status = 'scheduled'").bind(now(), room).run();
+
 /** Calls ringing for this member right now (read by the live poll). */
 export async function ringing(env: Env, mid: string) {
   const since = new Date(Date.now() - RING_MS).toISOString();
@@ -255,7 +262,7 @@ people.post("/calls/:id/decline", async (c) => {
   const { m, call } = await party(c);
   await c.env.DB.prepare("UPDATE call_parties SET state = 'declined' WHERE call_id = ? AND member_id = ? AND state = 'ringing'").bind(call.id, m.id).run();
   const left: any = await c.env.DB.prepare("SELECT COUNT(*) n FROM call_parties WHERE call_id = ? AND state IN ('ringing','joined') AND member_id != ?").bind(call.id, call.caller_id).first();
-  if (!left?.n && call.state === "ringing") await c.env.DB.prepare("UPDATE calls SET state = 'declined', ended_at = ? WHERE id = ?").bind(now(), call.id).run();
+  if (!left?.n && call.state === "ringing") { await c.env.DB.prepare("UPDATE calls SET state = 'declined', ended_at = ? WHERE id = ?").bind(now(), call.id).run(); await closeRoom(c.env, call.room); }
   await addActivity(c.env, [call.caller_id], { kind: "call", actor: m.id, ref: call.id, text: `${m.name} declined your call.` });
   return c.json({ ok: true });
 });
@@ -269,11 +276,16 @@ people.post("/calls/:id/end", async (c) => {
       c.env.DB.prepare("UPDATE call_parties SET state = 'missed' WHERE call_id = ? AND state = 'ringing'").bind(call.id),
       c.env.DB.prepare("UPDATE calls SET state = ?, ended_at = ? WHERE id = ?").bind(b?.timeout ? "missed" : "cancelled", now(), call.id),
     ]);
+    await closeRoom(c.env, call.room);
     await addActivity(c.env, results.map((r) => r.member_id), { kind: "missed", actor: m.id, ref: call.id, text: `Missed ${call.video ? "video" : "audio"} call from ${m.name}` });
   } else {
     await c.env.DB.prepare("UPDATE call_parties SET state = 'left' WHERE call_id = ? AND member_id = ?").bind(call.id, m.id).run();
     const on: any = await c.env.DB.prepare("SELECT COUNT(*) n FROM call_parties WHERE call_id = ? AND state = 'joined'").bind(call.id).first();
-    if (!on?.n) await c.env.DB.prepare("UPDATE calls SET state = 'ended', ended_at = ? WHERE id = ? AND state = 'live'").bind(now(), call.id).run();
+    if (!on?.n) {
+      await c.env.DB.prepare("UPDATE calls SET state = 'ended', ended_at = ? WHERE id = ? AND state = 'live'").bind(now(), call.id).run();
+      // Everyone has hung up. If nobody ever entered the room, it is closed here; otherwise the room itself marks the end.
+      await c.env.DB.prepare("UPDATE meetings SET status = 'ended', ended_at = ? WHERE id = ? AND kind = 'call' AND status = 'scheduled'").bind(now(), call.room).run();
+    }
   }
   return c.json({ ok: true });
 });

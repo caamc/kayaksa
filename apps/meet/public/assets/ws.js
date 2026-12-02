@@ -4,6 +4,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const D = window.kayakDesktop || null; // present inside the Windows / Mac app
 import { install } from "./ws-plus.js";
+import { LANGUAGES, READ_IN } from "./langs.js";
 
 const P = {
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
@@ -23,7 +24,8 @@ const P = {
   kayakers: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="4"/><rect x="3" y="13" width="8" height="8" rx="4"/><path d="M17 13v8M13 17h8"/>',
 };
 const ic = (n, cls = "ico") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || ""}</svg>`;
-const LANGS = { en: "English", hi: "Hindi", mr: "Marathi", gu: "Gujarati", ta: "Tamil", te: "Telugu", kn: "Kannada", ml: "Malayalam", bn: "Bengali", pa: "Punjabi", ur: "Urdu", ar: "Arabic", fr: "French", de: "German", es: "Spanish", it: "Italian", pt: "Portuguese", nl: "Dutch", ru: "Russian", uk: "Ukrainian", pl: "Polish", tr: "Turkish", fa: "Persian", he: "Hebrew", ja: "Japanese", zh: "Chinese", ko: "Korean", id: "Indonesian", ms: "Malay", th: "Thai", vi: "Vietnamese", sw: "Swahili", el: "Greek", sv: "Swedish", da: "Danish", fi: "Finnish", no: "Norwegian", cs: "Czech", ro: "Romanian", hu: "Hungarian", ne: "Nepali", si: "Sinhala", fil: "Filipino" };
+// Languages people can read messages and captions in (the shared list in langs.js).
+const LANGS = Object.fromEntries(READ_IN.map((k) => [k, LANGUAGES[k]]));
 const REACTS = ["👍", "❤️", "😂", "🎉", "👀", "✅", "🙏", "💡"];
 const COLORS = ["#17807E", "#2D6A9F", "#4B7A4E", "#5E4B78", "#B4472F", "#9C630E", "#1F4B5F", "#0B5654"];
 
@@ -58,9 +60,11 @@ function fmt(text) {
   let h = esc(text);
   h = h.replace(/`([^`\n]+)`/g, "<code>$1</code>");
   h = h.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, "$1<i>$2</i>");
-  h = h.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  // Links are set aside before @mentions are marked, so a name inside an address (medium.com/@Asha) can't break the link.
+  const links = [];
+  h = h.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (u) => `\u0000${links.push(`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`) - 1}\u0000`);
   for (const p of S.people) if (p.name && h.includes("@" + esc(p.name))) h = h.split("@" + esc(p.name)).join(`<span class="mention">@${esc(p.name)}</span>`);
-  return h;
+  return h.replace(/\u0000(\d+)\u0000/g, (_m, i) => links[+i] || "");
 }
 /** Small Markdown renderer for AI summaries (escaped first). */
 function md(text) {
@@ -296,7 +300,7 @@ function msgHtml(m, prev, inThread = false) {
   return `<div class="msg${cont && !ann ? " cont" : ""}${ann ? " announce" : ""}${m.pinned ? " pinned" : ""}" data-id="${m.id}">${av(m.member_id, m.author)}<div>
     ${ann ? `<div class="ann-h"><span>${ic("bell", "ico")} Announcement</span><h4>${esc(m.meta.title)}</h4></div>` : ""}${m.pinned ? `<span class="pin-tag" title="Pinned by ${esc(m.pinned.by || "")}">📌 Pinned</span>` : ""}
     ${cont && !ann ? "" : `<div class="who"><b>${esc(m.author || "Kayak")}</b>${person(m.member_id)?.kind === "client" ? `<span class="ext">${esc(person(m.member_id)?.org || "Client")}</span>` : ""}<time datetime="${m.created_at}">${fmtTime(m.created_at)}</time></div>`}
-    ${m.deleted ? `<div class="tx" style="color:var(--faint);font-style:italic">This message was deleted.</div>` : `${m.kind === "file" && m.body === m.meta?.name ? "" : `<div class="tx">${fmt(m.body)}${m.edited_at && m.kind === "text" && !Object.keys(m.reactions || {}).length ? ' <span class="edited">(edited)</span>' : ""}</div>`}${file}`}
+    ${m.deleted ? `<div class="tx" style="color:var(--faint);font-style:italic">This message was deleted.</div>` : `${m.kind === "file" && m.body === m.meta?.name ? "" : `<div class="tx">${fmt(m.body)}${m.edited_at && m.kind === "text" ? ' <span class="edited">(edited)</span>' : ""}</div>`}${file}`}
     ${tr ? `<div class="tr">${esc(tr.text)}<small>Translated to ${esc(LANGS[tr.to] || tr.to)} by Kayak AI</small></div>` : ""}
     ${reacts ? `<div class="reacts">${reacts}</div>` : ""}
     ${!inThread && m.replies ? `<button class="thr" data-thread="${m.id}">${m.replies} ${m.replies === 1 ? "reply" : "replies"}</button>` : ""}
@@ -873,8 +877,24 @@ async function meetingMenu(anchor, m) {
       [`${ic("cal")} Add to Google Calendar`, () => window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(m.title)}&dates=${z(s)}/${z(e)}&details=${encodeURIComponent(det)}&location=${encodeURIComponent(r.url)}`, "_blank", "noopener")],
       [`${ic("download")} Download calendar file (.ics)`, () => (location.href = `/api/ws/meetings/${m.id}/ics`)]);
   }
+  if (r.host && r.meeting.status === "scheduled") items.push("-", [`${ic("cal")} Change the time or title`, () => editMeeting(r.meeting)]);
   if (r.host) items.push("-", ['<span style="color:var(--danger)">Cancel meeting</span>', async () => { if (!confirm(`Cancel “${m.title}”?`)) return; await post(`/meetings/${m.id}/cancel`); renderMeetings($("#main")); }]);
   menu(anchor, items);
+}
+function editMeeting(mt) {
+  const d0 = mt.starts_at ? new Date(mt.starts_at) : new Date(Date.now() + 3600_000);
+  const local = new Date(d0 - d0.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  dialog(`<form><h3>Change the meeting</h3>
+    <div class="fld"><label for="et">Title</label><input id="et" maxlength="140" required value="${esc(mt.title)}"></div>
+    <div class="row2"><div class="fld"><label for="es">Starts</label><input id="es" type="datetime-local" required value="${local}"></div><div class="fld"><label for="ed">Length</label><select id="ed">${[15, 30, 45, 60, 90, 120, 180].map((n) => `<option value="${n}" ${n === mt.duration_min ? "selected" : ""}>${n < 60 ? n + " minutes" : n / 60 + (n === 60 ? " hour" : " hours")}</option>`).join("")}</select></div></div>
+    <p style="color:var(--muted);font-size:.9rem">The meeting keeps its link. People in the conversation and invited members are told, and connected calendars are updated.</p>
+    <div class="foot"><button class="btn" data-close>Cancel</button><button class="btn p">Save changes</button></div></form>`, (d) => {
+    $("form", d).onsubmit = async (e) => {
+      e.preventDefault();
+      try { await post(`/meetings/${mt.id}`, { title: $("#et", d).value, startsAt: new Date($("#es", d).value).toISOString(), duration: +$("#ed", d).value }, "PATCH"); d.close(); toast("Meeting updated."); renderMeetings($("#main")); }
+      catch (x) { toast(x.message); }
+    };
+  });
 }
 async function showMinutes(id) {
   const r = await api(`/meetings/${id}/minutes`).catch((e) => toast(e.message)); if (!r) return;
@@ -935,7 +955,7 @@ function pickLang() {
   });
 }
 function eraseMe() {
-  dialog(`<form><h3>Close my account</h3><p>This signs you out everywhere, removes you from every conversation and erases your name, email and sign-in details. What you wrote in shared conversations stays, shown as “Former participant”, as part of Kayak's engagement records; to have that erased too, write to enquiries@kayaksa.com with "Privacy" in the subject.</p><p>Download your data first if you want a copy.</p><div class="fld"><label for="cf">Type ERASE to confirm</label><input id="cf" autocomplete="off"></div><div class="foot"><button class="btn" data-close>Cancel</button><button class="btn danger">Close my account</button></div></form>`, (d) => {
+  dialog(`<form><h3>Close my account</h3><p>This signs you out everywhere, removes you from every conversation and erases your account: your name, email and sign-in details, your profile and photo, your settings, to-dos, saved messages and notifications, and your calendar connection.</p><p>What you wrote or shared in conversations with Kayak stays, shown as “Former participant”, and messages other people wrote that mention you stay as they wrote them, as part of Kayak's engagement records. To have those erased too, write to enquiries@kayaksa.com with "Privacy" in the subject.</p><p>Download your data first if you want a copy.</p><div class="fld"><label for="cf">Type ERASE to confirm</label><input id="cf" autocomplete="off"></div><div class="foot"><button class="btn" data-close>Cancel</button><button class="btn danger">Close my account</button></div></form>`, (d) => {
     $("form", d).onsubmit = async (e) => { e.preventDefault(); try { await post("/me/erase", { confirm: $("#cf", d).value.trim() }); location.href = "/login"; } catch (x) { toast(x.message); } };
   });
 }

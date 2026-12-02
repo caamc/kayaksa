@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 const BASE = process.env.MEET_URL || "http://localhost:8704";
 const SHOTS = process.env.SHOTS || "";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
-const KEY = fs.readFileSync(new URL("../../apps/meet/.dev.vars", import.meta.url), "utf8").match(/MEET_SIGNING_KEY=(.*)/)[1].trim().replace(/^"|"$/g, "");
+import { KEY } from "./lib/meet.mjs"; // this run's signing key (npm run e2e), or the one in apps/meet/.dev.vars
 let pass = 0, fail = 0;
 const ok = (c, msg) => { if (c) { pass++; console.log("  ✓", msg); } else { fail++; console.log("  ✗", msg); } };
 
@@ -113,7 +113,7 @@ ok(room.status === 200 && room.json.role === "guest" && room.json.name === "Priy
 const hostRoom = await call(E, `/api/room/${mt.json.id}`);
 ok(hostRoom.json.role === "host", "the employee who started it is the host");
 const other = await call(E, "/api/ws/meetings", "POST", { title: "Partners only", startsAt: new Date(Date.now() + 86400000).toISOString(), channel_id: internal.json.id });
-ok((await call(C, `/api/room/${other.json.id}`)).status === 401, "the client cannot join a meeting they were not invited to");
+ok((await call(C, `/api/room/${other.json.id}`)).status === 403, "the client cannot join a meeting they were not invited to");
 const ics = await E.evaluate(async (id) => { const r = await fetch(`/api/ws/meetings/${id}/ics`); return [r.status, await r.text()]; }, other.json.id);
 ok(ics[0] === 200 && ics[1].includes("BEGIN:VEVENT"), "calendar invitation (.ics) for Outlook and Google Calendar");
 const ml = await call(E, "/api/ws/meetings");

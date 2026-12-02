@@ -197,7 +197,7 @@ calPages.get("/callback/:p", async (c) => {
       .bind(m.id, p, account, await seal(t.access_token, keyOf(c.env)), await seal(t.refresh_token, keyOf(c.env)), Date.now() + t.expires_in * 1000, now()).run();
     await auditFull(c as any, c.env.DB, m.id, "meet.calendar.connected", { provider: p, account });
     // Add the meetings already scheduled for this person.
-    const { results } = await c.env.DB.prepare("SELECT id FROM meetings WHERE status = 'scheduled' AND starts_at > ? AND (host_email = ? OR invitees LIKE ?) LIMIT 50").bind(now(), m.email, `%${m.email}%`).all<any>();
+    const { results } = await c.env.DB.prepare("SELECT id FROM meetings WHERE status = 'scheduled' AND starts_at > ? AND (host_email = ? OR EXISTS (SELECT 1 FROM json_each(COALESCE(invitees, '[]')) WHERE value = ?)) LIMIT 50").bind(now(), m.email, m.email).all<any>();
     c.executionCtx.waitUntil((async () => { for (const r of results) await pushMeeting(c.env, r.id).catch(() => {}); })());
     return back("calendar-connected");
   } catch { return back("calendar-failed"); }

@@ -24,7 +24,7 @@ invite ? startInvite(invite) : signIn();
 // ------------------------------------------------------------------ sign in
 function signIn() {
   const q = new URLSearchParams(location.search);
-  const next = q.get("next") && /^\/[a-z0-9#/_-]*$/i.test(q.get("next")) ? q.get("next") : "";
+  const next = q.get("next") && /^\/[a-z0-9#/_-]*$/i.test(q.get("next")) && !q.get("next").startsWith("//") ? q.get("next") : ""; // a path on this site only
   let tab = (() => { try { return localStorage.getItem("km:who") || "team"; } catch { return "team"; } })();
   const draw = (error = ERRORS[q.get("e")] || "") => {
     card.innerHTML = `

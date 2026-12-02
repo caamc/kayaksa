@@ -6,19 +6,35 @@
 //
 // Also here: breakout rooms (people only connect to, hear and chat with their own room), webinar Q&A,
 // and the flags that tell everyone when someone's voice is changed or they appear as an avatar.
+//
+// Rules this room keeps, whatever a browser sends:
+//   - Someone the host admitted stays admitted through a dropped connection (a rejoin ticket, good for two
+//     minutes); someone the host removed waits in the lobby if they come back.
+//   - An anonymous question stays anonymous: nobody else's browser is told who asked or who voted.
+//   - Only lines that carry a receipt from Kayak's speech-to-text are written to the transcript.
+//   - One person cannot flood the room with chat, reactions or questions.
+//   - A recording whose host has gone is closed and kept (recordings.ts).
 import type { MeetRole } from "../../../packages/core/src/meettoken";
 import { add as addUsage, gate as usageGate, type Metric } from "./usage";
+import { salvage } from "./recordings";
+import { captionReceiptOk } from "./captions";
 
-export interface Env { DB: D1Database; MAX_PEERS?: string; CF_REALTIME_APP_ID?: string; CF_REALTIME_APP_SECRET?: string; USAGE_CYCLE_DAY?: string }
+export interface Env { DB: D1Database; REC: R2Bucket; MEET_SIGNING_KEY?: string; MAX_PEERS?: string; CF_REALTIME_APP_ID?: string; CF_REALTIME_APP_SECRET?: string; USAGE_CYCLE_DAY?: string; REC_SALVAGE_MS?: string }
 interface SfuInfo { s: string; a?: string; v?: string; sc?: string[] }
-interface Peer { id: string; name: string; email?: string; role: MeetRole; mic: boolean; cam: boolean; screen: number; hand: boolean; joinedAt: number; lobby: boolean; br?: string | null; vc?: boolean; av?: boolean; sfu?: SfuInfo | null; u?: { t: number; turn: number; sfu: number } }
+interface Peer { id: string; name: string; email?: string; role: MeetRole; mic: boolean; cam: boolean; screen: number; hand: boolean; joinedAt: number; lobby: boolean; br?: string | null; vc?: boolean; av?: boolean; sfu?: SfuInfo | null; u?: { t: number; turn: number; sfu: number }; rk?: string; seen?: number; note?: string; gone?: "removed" | "replaced" }
 interface Breakouts { rooms: { key: string; name: string }[]; assign: Record<string, string>; open: boolean; self: boolean; endsAt: number | null; closingAt: number | null }
-interface RoomState { title: string; kind: string; lobby: boolean; locked: boolean; captions: boolean; recording: string | null; started: string | null; sfu?: boolean; br?: Breakouts | null }
+interface RoomState { title: string; kind: string; lobby: boolean; locked: boolean; captions: boolean; recording: string | null; started: string | null; sfu?: boolean; br?: Breakouts | null; recBy?: string | null; recId?: string | null; removed?: string[]; salvageAt?: number | null }
 interface Question { id: string; text: string; name: string | null; by: string; at: number; votes: string[]; status: "open" | "live" | "answered" | "dismissed"; answer?: string | null }
+interface Recent { id: string; role: MeetRole; br: string | null; at: number }
 
 const LIMIT = 12;      // people in one peer-to-peer meeting before quality suffers
 const SFU_LIMIT = 500; // a town hall on Cloudflare Realtime
 const CLOSE_GRACE = 30_000; // breakout rooms close 30 seconds after the host asks
+const REJOIN_MS = 120_000;  // how long a dropped connection may come straight back
+const STALE_MS = 150_000;   // a connection that has not checked in for this long is gone (browsers check in every 25 s, once a minute when hidden)
+const SALVAGE_MS = 150_000; // how long after the person recording has gone their recording is closed and kept
+// Messages one connection may send in ten seconds, by kind. Generous for real use; a script hits them at once.
+const RATE: Record<string, number> = { chat: 20, react: 30, caption: 20, qaAsk: 6, qaVote: 40, state: 120, brHelp: 4, signal: 3000 };
 
 export class Room {
   private st: DurableObjectState;
@@ -26,9 +42,12 @@ export class Room {
   private room: RoomState | null = null;
   private meetingId = "";
   private qa: Question[] = [];
+  private recent: Record<string, Recent> = {};
   private pend: Partial<Record<Metric, number>> = {};
   private pendAt = 0;
   private stopped = { turn: false, sfu: false };
+  private rate = new Map<string, { w: number; n: Record<string, number>; told: boolean }>();
+  private seenReceipts: string[] = [];
 
   constructor(state: DurableObjectState, env: Env) {
     this.st = state;
@@ -37,6 +56,7 @@ export class Room {
       this.room = (await this.st.storage.get<RoomState>("room")) || null;
       this.meetingId = (await this.st.storage.get<string>("id")) || "";
       this.qa = (await this.st.storage.get<Question[]>("qa")) || [];
+      this.recent = (await this.st.storage.get<Record<string, Recent>>("recent")) || {};
     });
   }
 
@@ -51,11 +71,15 @@ export class Room {
   private pub(p: Peer) { return { id: p.id, name: p.name, role: p.role, mic: p.mic, cam: p.cam, screen: p.screen, hand: p.hand, br: p.br || null, vc: !!p.vc, av: !!p.av, sfu: p.sfu || null }; }
   private sfuReady() { return !!(this.env.CF_REALTIME_APP_ID && this.env.CF_REALTIME_APP_SECRET); }
   private limit() { return this.room?.sfu ? SFU_LIMIT : LIMIT; }
+  private salvageMs() { const n = Number(this.env.REC_SALVAGE_MS); return n >= 1000 ? n : SALVAGE_MS; }
   /** The people someone can see and hear: everyone, or only their own breakout room while rooms are open. */
   private sameGroup(a: Peer, b: Peer) { return !this.room?.br?.open || (a.br || null) === (b.br || null); }
   private group(me: Peer, msg: unknown, exceptSelf = false) { for (const { ws, p } of this.peers()) if (!p.lobby && this.sameGroup(me, p) && !(exceptSelf && p.id === me.id)) this.send(ws, msg); }
-  private qaPub() { return this.qa.map((q) => ({ id: q.id, text: q.text, name: q.name, at: q.at, votes: q.votes.length, voters: q.votes, status: q.status, answer: q.answer || null, mine: q.by })); }
-  private async qaSave() { await this.st.storage.put("qa", this.qa); this.broadcast({ t: "qa", list: this.qaPub() }); }
+  /** The questions as one person may see them. Who asked and who voted never leave the server: each
+   *  browser is told only whether a question, or a vote, is its own. (`voters` stays empty for pages
+   *  loaded before this change, which expect the field.) */
+  private qaPub(forId: string) { return this.qa.map((q) => ({ id: q.id, text: q.text, name: q.name, at: q.at, votes: q.votes.length, voted: q.votes.includes(forId), voters: [] as string[], status: q.status, answer: q.answer || null, mine: q.by === forId })); }
+  private async qaSave() { await this.st.storage.put("qa", this.qa); for (const { ws, p } of this.peers()) if (!p.lobby) this.send(ws, { t: "qa", list: this.qaPub(p.id) }); }
   private brPub() { const b = this.room?.br; return b ? { rooms: b.rooms, assign: b.assign, open: b.open, self: b.self, endsAt: b.endsAt, closingAt: b.closingAt } : null; }
   private setBr(x: { ws: WebSocket; p: Peer }, key: string | null) { x.p.br = key; x.ws.serializeAttachment(x.p); this.broadcast({ t: "peer", peer: this.pub(x.p) }); }
   private async brTell() { await this.save(); this.broadcast({ t: "breakouts", br: this.brPub() }); }
@@ -65,17 +89,47 @@ export class Room {
     for (const x of this.peers()) if (x.p.br) this.setBr(x, null);
     await this.brTell();
   }
+  /** One alarm serves breakout timers and the closing of abandoned recordings; this sets it to whichever is next. */
+  private async arm() {
+    const b = this.room?.br;
+    const next = Math.min(b?.open ? b.closingAt || Infinity : Infinity, b?.open && !b.closingAt ? b.endsAt || Infinity : Infinity, this.room?.salvageAt || Infinity);
+    if (next < Infinity) await this.st.storage.setAlarm(Math.max(next, Date.now() + 200)); else await this.st.storage.deleteAlarm();
+  }
   async alarm() {
-    const b = this.room?.br; if (!b?.open) return;
     const now = Date.now();
-    if (b.closingAt && b.closingAt <= now + 500) return this.closeBreakouts();
-    if (b.endsAt && b.endsAt <= now + 500 && !b.closingAt) { b.closingAt = now + CLOSE_GRACE; await this.st.storage.setAlarm(b.closingAt); await this.brTell(); return; }
-    const next = Math.min(b.closingAt || Infinity, b.endsAt || Infinity);
-    if (next < Infinity) await this.st.storage.setAlarm(next);
+    const b = this.room?.br;
+    if (b?.open) {
+      if (b.closingAt && b.closingAt <= now + 500) await this.closeBreakouts();
+      else if (b.endsAt && b.endsAt <= now + 500 && !b.closingAt) { b.closingAt = now + CLOSE_GRACE; await this.brTell(); }
+    }
+    if (this.room?.salvageAt && this.room.salvageAt <= now + 500) {
+      // Recordings nobody is making any more are joined and kept. One a connected host is still making is left alone.
+      const active = this.room.recBy && this.peers().some((x) => x.p.id === this.room!.recBy) ? this.room.recId || null : null;
+      const out = await salvage(this.env, this.meetingId, active, Math.min(this.salvageMs(), 60_000)).catch((e) => { console.error("meet.recording salvage failed", String(e?.message || e).slice(0, 200)); return { saved: 0, pending: 1 }; });
+      this.room.salvageAt = out.pending ? now + Math.min(this.salvageMs(), 60_000) : null;
+      await this.save();
+    }
+    await this.arm();
   }
   private async save() { await this.st.storage.put("room", this.room); }
-  private lobbyList() { return this.peers().filter((x) => x.p.lobby).map((x) => ({ id: x.p.id, name: x.p.name, email: x.p.email || null })); }
+  private lobbyList() { return this.peers().filter((x) => x.p.lobby).map((x) => ({ id: x.p.id, name: x.p.name, email: x.p.email || null, note: x.p.note || null })); }
   private tellHostsLobby() { const l = this.lobbyList(); for (const h of this.hosts()) this.send(h.ws, { t: "lobby", list: l }); }
+  private async saveRecent() {
+    const cut = Date.now() - REJOIN_MS;
+    for (const [k, v] of Object.entries(this.recent)) if (v.at < cut) delete this.recent[k];
+    await this.st.storage.put("recent", this.recent);
+  }
+  /** True when this connection has used up its allowance for this kind of message; tells the sender once. */
+  private limited(ws: WebSocket, me: Peer, kind: string): boolean {
+    const max = RATE[kind]; if (!max) return false;
+    const w = Math.floor(Date.now() / 10_000);
+    let r = this.rate.get(me.id);
+    if (!r || r.w !== w) { r = { w, n: {}, told: false }; this.rate.set(me.id, r); if (this.rate.size > 2000) this.rate.clear(); }
+    r.n[kind] = (r.n[kind] || 0) + 1;
+    if (r.n[kind] <= max) return false;
+    if (!r.told && kind !== "signal" && kind !== "state") { r.told = true; this.send(ws, { t: "toast", text: "You're sending those very quickly. Wait a few seconds." }); }
+    return true;
+  }
 
   async fetch(req: Request): Promise<Response> {
     const u = new URL(req.url);
@@ -89,6 +143,9 @@ export class Room {
       await this.st.storage.put("id", this.meetingId);
       await this.save();
     }
+    // A dropped connection coming back: its rejoin ticket names the place it held. The old connection, if
+    // the server has not noticed yet that it died, is closed so nobody sees the person twice.
+    const prior = await this.resume(u.searchParams.get("rejoin"));
     // A town hall runs on Cloudflare Realtime when it is configured; decided when the room is empty.
     if (!this.peers().some((x) => !x.p.lobby)) {
       const sfu = this.room.kind === "townhall" && this.sfuReady();
@@ -97,10 +154,14 @@ export class Room {
     const live = this.peers().filter((x) => !x.p.lobby);
     const [client, server] = Object.values(new WebSocketPair());
     const name = String(claims.n || u.searchParams.get("name") || "Guest").trim().slice(0, 60) || "Guest";
-    const role: MeetRole = claims.role;
+    const email = typeof claims.e === "string" ? claims.e.toLowerCase() : undefined;
+    // Someone the host made a co-host keeps that role through a dropped connection.
+    const role: MeetRole = prior?.role === "host" && claims.role !== "guest" ? "host" : claims.role;
     const hostHere = this.hosts().length > 0;
+    const wasRemoved = !!email && !!this.room.removed?.includes(email) && role !== "host";
     // Guests wait in the lobby when it is on, when the room is locked, or when no host has arrived yet.
-    const lobby = role === "guest" && (this.room.lobby || this.room.locked || !hostHere);
+    // Anyone the host removed waits too, whatever their role. Someone already admitted comes straight back.
+    const lobby = wasRemoved || (!prior && role === "guest" && (this.room.lobby || this.room.locked || !hostHere));
     if (!lobby && live.length >= this.limit() && role !== "host") {
       this.st.acceptWebSocket(server);
       this.send(server, { t: "full", limit: this.limit(), townhall: this.room.kind === "townhall" });
@@ -114,7 +175,11 @@ export class Room {
       server.close(4005, "capped");
       return new Response(null, { status: 101, webSocket: client });
     }
-    const p: Peer = { id: crypto.randomUUID().slice(0, 8), name, email: claims.e, role, mic: true, cam: true, screen: 0, hand: false, joinedAt: Date.now(), lobby, u: { t: Date.now(), turn: 0, sfu: 0 } };
+    const now = Date.now();
+    const p: Peer = { id: crypto.randomUUID().slice(0, 8), name, email, role, mic: true, cam: true, screen: 0, hand: false, joinedAt: now, seen: now, lobby, br: prior?.br || null, u: { t: now, turn: 0, sfu: 0 }, rk: crypto.randomUUID().replace(/-/g, ""), ...(wasRemoved ? { note: "removed" } : {}) };
+    if (prior) this.rekey(prior.id, p.id);
+    // The person recording came back on a new connection: the recording notice follows them.
+    if (prior && this.room.recBy === prior.id) { this.room.recBy = p.id; await this.save(); }
     this.st.acceptWebSocket(server);
     server.serializeAttachment(p);
     if (lobby) {
@@ -124,11 +189,39 @@ export class Room {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  /** Finds the place a rejoin ticket ("<peer id>.<key>") held, closing the dead connection if it is still open. */
+  private async resume(ticket: string | null): Promise<Recent | null> {
+    const [id, key] = String(ticket || "").split(".");
+    if (!id || !key || key.length < 16) return null;
+    const old = this.peers().find((x) => x.p.id === id && x.p.rk === key && !x.p.lobby);
+    if (old) {
+      const prior: Recent = { id, role: old.p.role, br: old.p.br || null, at: Date.now() };
+      old.p.gone = "replaced"; old.ws.serializeAttachment(old.p);
+      try { old.ws.close(4006, "replaced"); } catch {}
+      await this.leave(old.ws);
+      return prior;
+    }
+    const r = this.recent[key];
+    if (!r || r.id !== id || Date.now() - r.at > REJOIN_MS) return null;
+    delete this.recent[key]; await this.saveRecent();
+    return r;
+  }
+  /** Carries a person's questions, votes, breakout place and recording over to their new connection. */
+  private rekey(oldId: string, newId: string) {
+    let changed = false;
+    for (const q of this.qa) { if (q.by === oldId) { q.by = newId; changed = true; } if (q.votes.includes(oldId)) { q.votes = q.votes.map((v) => (v === oldId ? newId : v)); changed = true; } }
+    if (changed) this.st.storage.put("qa", this.qa);
+    const b = this.room?.br;
+    if (b && b.assign[oldId] !== undefined) { b.assign[newId] = b.assign[oldId]; delete b.assign[oldId]; }
+  }
+
   private async enter(ws: WebSocket, p: Peer) {
-    p.lobby = false;
+    p.lobby = false; delete p.note;
     ws.serializeAttachment(p);
+    // Admitted again by the host: no longer treated as removed.
+    if (p.email && this.room!.removed?.includes(p.email)) { this.room!.removed = this.room!.removed.filter((e) => e !== p.email); await this.save(); }
     const others = this.peers().filter((x) => x.p.id !== p.id && !x.p.lobby).map((x) => this.pub(x.p));
-    this.send(ws, { t: "welcome", you: this.pub(p), peers: others, room: this.room, qa: this.qaPub(), br: this.brPub() });
+    this.send(ws, { t: "welcome", you: this.pub(p), peers: others, room: this.room, qa: this.qaPub(p.id), br: this.brPub(), rejoin: `${p.id}.${p.rk}` });
     this.broadcast({ t: "join", peer: this.pub(p) }, p.id);
     if (p.role === "host") this.send(ws, { t: "lobby", list: this.lobbyList() });
     // A host arriving lets waiting guests know.
@@ -152,9 +245,15 @@ export class Room {
     try { m = JSON.parse(raw); } catch { return; }
     const me = ws.deserializeAttachment() as Peer;
     if (!me) return;
-    if (m.t === "ping") { if (!me.lobby && this.room?.sfu) await this.meter(ws, me); return this.send(ws, { t: "pong" }); }
+    if (m.t === "ping") {
+      me.seen = Date.now(); ws.serializeAttachment(me);
+      if (!me.lobby && this.room?.sfu) await this.meter(ws, me);
+      this.send(ws, { t: "pong" });
+      return this.sweep();
+    }
     if (me.lobby) return; // people in the lobby can only wait
     if (m.t === "usage") return this.meter(ws, me, m);
+    if (this.limited(ws, me, String(m.t))) return;
     const isHost = me.role === "host";
     const target = (id: string) => this.peers().find((x) => x.p.id === id);
     switch (m.t) {
@@ -184,7 +283,7 @@ export class Room {
       }
       case "chat": {
         const text = String(m.text || "").trim().slice(0, 2000);
-        if (text) this.group(me, { t: "chat", from: me.id, name: me.name, text, at: Date.now(), to: m.to || null, br: me.br || null });
+        if (text) this.group(me, { t: "chat", from: me.id, name: me.name, text, at: Date.now(), to: null, br: me.br || null });
         break;
       }
       case "react": {
@@ -199,6 +298,11 @@ export class Room {
         const en = m.en ? String(m.en).trim().slice(0, 2000) : null;
         const lang = m.lang ? String(m.lang).slice(0, 8) : null;
         const conf = typeof m.conf === "number" && m.conf >= 0 && m.conf <= 1 ? Math.round(m.conf * 1000) / 1000 : null;
+        // Only what Kayak's speech-to-text produced for this meeting is shown as a caption and written to the
+        // transcript: the line must carry the receipt the transcription service signed, used once.
+        const sig = String(m.sig || "");
+        if (!sig || this.seenReceipts.includes(sig) || !(await captionReceiptOk(this.env.MEET_SIGNING_KEY, { room: this.meetingId, who: me.email || "", text, en, lang, conf, exp: Number(m.exp) }, sig))) break;
+        this.seenReceipts.push(sig); if (this.seenReceipts.length > 400) this.seenReceipts.splice(0, 200);
         this.group(me, { t: "caption", from: me.id, name: me.name, text, en, lang, conf, at: Date.now() });
         const room = me.br ? this.room!.br?.rooms.find((r) => r.key === me.br)?.name || me.br : null;
         await this.env.DB.prepare("INSERT INTO transcript (meeting_id, at, speaker, text, text_en, lang, conf, room) VALUES (?,?,?,?,?,?,?,?)").bind(this.meetingId, new Date().toISOString(), me.name, text, en, lang, conf, room).run();
@@ -209,7 +313,7 @@ export class Room {
         const g = target(String(m.id));
         if (!g || !g.p.lobby) break;
         if (m.t === "admit") await this.enter(g.ws, g.p);
-        else { this.send(g.ws, { t: "denied" }); g.ws.close(4003, "denied"); }
+        else { this.send(g.ws, { t: "denied" }); try { g.ws.close(4003, "denied"); } catch {} await this.leave(g.ws); }
         this.tellHostsLobby();
         break;
       }
@@ -224,7 +328,16 @@ export class Room {
       case "remove": {
         if (!isHost) break;
         const g = target(String(m.id));
-        if (g && g.p.role !== "host") { this.send(g.ws, { t: "removed" }); g.ws.close(4004, "removed"); }
+        if (!g || g.p.role === "host") break;
+        // Removed means removed: if they open the link again they wait in the lobby for a host to decide.
+        // Someone invited by name is remembered by their email. A guest on a shared link has no identity
+        // to remember, so guests wait in the lobby from now on.
+        if (g.p.email) this.room!.removed = [...new Set([...(this.room!.removed || []), g.p.email])].slice(-200);
+        else if (!this.room!.lobby) { this.room!.lobby = true; this.broadcast({ t: "room", room: this.room, by: me.name }, undefined, true); for (const h of this.hosts()) this.send(h.ws, { t: "toast", text: "Guests now wait in the lobby, so the person you removed can't walk back in." }); }
+        await this.save();
+        g.p.gone = "removed"; g.ws.serializeAttachment(g.p);
+        this.send(g.ws, { t: "removed" }); try { g.ws.close(4004, "removed"); } catch {}
+        await this.leave(g.ws); // out of the room now, not when their browser finishes closing the connection
         break;
       }
       case "host": { // make someone a co-host
@@ -238,7 +351,11 @@ export class Room {
         if (typeof m.locked === "boolean") this.room!.locked = m.locked;
         if (typeof m.lobby === "boolean") this.room!.lobby = m.lobby;
         if (typeof m.captions === "boolean") this.room!.captions = m.captions;
-        if ("recording" in m) this.room!.recording = m.recording ? me.name : null;
+        if ("recording" in m) {
+          this.room!.recording = m.recording ? me.name : null;
+          this.room!.recBy = m.recording ? me.id : null;
+          this.room!.recId = m.recording && typeof m.rec === "string" ? m.rec.slice(0, 64) : null;
+        }
         await this.save();
         this.broadcast({ t: "room", room: this.room, by: me.name }, undefined, true);
         break;
@@ -275,7 +392,7 @@ export class Room {
       case "brSet": {
         if (!isHost) break;
         const names: string[] = Array.isArray(m.rooms) ? m.rooms.map((n: unknown) => String(n || "").trim().slice(0, 40)).filter(Boolean).slice(0, 20) : [];
-        if (!names.length) { if (this.room!.br?.open) await this.closeBreakouts(); this.room!.br = null; await this.brTell(); break; }
+        if (!names.length) { if (this.room!.br?.open) await this.closeBreakouts(); this.room!.br = null; await this.brTell(); await this.arm(); break; }
         const prev = this.room!.br;
         const rooms = names.map((name, i) => ({ key: "b" + (i + 1), name }));
         const assign: Record<string, string> = {};
@@ -293,16 +410,16 @@ export class Room {
         const minutes = Number(m.minutes) > 0 ? Math.min(240, Number(m.minutes)) : 0;
         b.endsAt = minutes ? Date.now() + minutes * 60_000 : null;
         for (const x of this.peers()) if (!x.p.lobby && x.p.role !== "host" && b.assign[x.p.id]) this.setBr(x, b.assign[x.p.id]);
-        if (b.endsAt) await this.st.storage.setAlarm(b.endsAt);
         await this.brTell();
+        await this.arm();
         break;
       }
       case "brClose": {
         const b = this.room!.br; if (!isHost || !b?.open) break;
-        if (m.now) { await this.closeBreakouts(); break; }
+        if (m.now) { await this.closeBreakouts(); await this.arm(); break; }
         b.closingAt = Date.now() + CLOSE_GRACE;
-        await this.st.storage.setAlarm(b.closingAt);
         await this.brTell();
+        await this.arm();
         break;
       }
       case "brMove": { // the host moves someone (or themself); with self-select on, people pick their own room
@@ -328,18 +445,47 @@ export class Room {
 
   private async end(by: string) {
     this.broadcast({ t: "ended", by }, undefined, true);
-    for (const { ws } of this.peers()) try { ws.close(4000, "ended"); } catch {}
+    // Everyone is out of the room from this moment. A connection can take a few seconds to finish closing
+    // (one that never sent anything waits for the browser to give up), and nobody from the sitting that
+    // just ended may still be counted, or shown to whoever opens the meeting next.
+    for (const { ws, p } of this.peers()) {
+      if (!p.lobby && (this.room?.sfu || p.u?.turn)) await this.meter(ws, p).catch(() => {});
+      ws.serializeAttachment(null);
+      try { ws.close(4000, "ended"); } catch {}
+    }
     const now = new Date().toISOString();
     await this.env.DB.batch([
       this.env.DB.prepare("UPDATE meetings SET status = 'ended', ended_at = ? WHERE id = ?").bind(now, this.meetingId),
       this.env.DB.prepare("UPDATE attendance SET left_at = ? WHERE meeting_id = ? AND left_at IS NULL").bind(now, this.meetingId),
     ]);
-    if (this.room) { this.room.started = null; this.room.recording = null; this.room.captions = false; this.room.locked = false; this.room.br = null; await this.save(); }
+    await this.reset();
+  }
+  /** The meeting is over (ended, or the last person left): clear what belonged to this sitting. */
+  private async reset() {
     this.qa = []; await this.st.storage.put("qa", []);
+    this.recent = {}; await this.st.storage.put("recent", {});
+    this.rate.clear(); this.seenReceipts = [];
+    if (!this.room) return;
+    // A recording still open belongs to a host who never pressed Stop: close and keep it shortly. The host's
+    // own page normally finishes it first, in which case there is nothing left to do.
+    Object.assign(this.room, { started: null, recording: null, recBy: null, recId: null, captions: false, locked: false, br: null, removed: [], salvageAt: Date.now() + this.salvageMs() });
+    await this.save();
+    await this.arm();
   }
 
-  async webSocketClose(ws: WebSocket) { await this.leave(ws); }
+  // Completing the closing handshake straight away lets the other side finish cleanly instead of waiting
+  // out a timeout. (1005, 1006 and 1015 describe a close; they can't be sent.)
+  async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    try { ws.close([1005, 1006, 1015].includes(code) ? 1000 : code, String(reason || "").slice(0, 100)); } catch {}
+    await this.leave(ws);
+  }
   async webSocketError(ws: WebSocket) { await this.leave(ws); }
+
+  /** Closes connections that stopped checking in: a laptop lid shut, a phone out of signal. */
+  private async sweep() {
+    const cut = Date.now() - STALE_MS;
+    for (const { ws, p } of this.peers()) if ((p.seen || p.joinedAt) < cut) { try { ws.close(4008, "timeout"); } catch {} await this.leave(ws); }
+  }
 
   // ---- Cloudflare Realtime metering. Each browser reports the bytes it received through the TURN relay and
   // the SFU (cumulative, every 20 s); participant minutes are timed here, on the server. For the SFU, the bytes
@@ -376,15 +522,28 @@ export class Room {
     if (!me) return;
     if (!me.lobby && (this.room?.sfu || me.u?.turn)) await this.meter(ws, me).catch(() => {});
     ws.serializeAttachment(null);
+    this.rate.delete(me.id);
     if (me.lobby) { this.tellHostsLobby(); return; }
     this.broadcast({ t: "leave", id: me.id }, me.id);
     await this.env.DB.prepare("UPDATE attendance SET left_at = ? WHERE meeting_id = ? AND peer = ?").bind(new Date().toISOString(), this.meetingId, me.id).run();
+    // A connection that simply dropped may come straight back for two minutes (not someone the host removed).
+    if (!me.gone && me.rk) { this.recent[me.rk] = { id: me.id, role: me.role, br: me.br || null, at: Date.now() }; await this.saveRecent(); }
+    // The person recording has gone without stopping: take the notice down, and close their recording
+    // shortly unless they come back (their page carries on recording through a dropped connection).
+    if (this.room?.recBy === me.id && me.gone !== "replaced") {
+      this.room.recording = null; this.room.recBy = null;
+      this.room.salvageAt = Date.now() + this.salvageMs();
+      await this.save();
+      this.broadcast({ t: "room", room: this.room, by: me.name }, undefined, true);
+      await this.arm();
+    }
     // When the last person leaves, the meeting is over.
     if (!this.peers().some((x) => !x.p.lobby && x.p.id !== me.id)) {
       const now = new Date().toISOString();
       await this.env.DB.prepare("UPDATE meetings SET status = 'ended', ended_at = ? WHERE id = ? AND status = 'live'").bind(now, this.meetingId).run();
-      if (this.room) { this.room.started = null; this.room.recording = null; this.room.captions = false; this.room.locked = false; this.room.br = null; await this.save(); }
-      this.qa = []; await this.st.storage.put("qa", []);
+      const keep = me.gone ? {} : { ...this.recent }; // someone whose connection dropped can still come back to an empty room
+      await this.reset();
+      if (Object.keys(keep).length) { this.recent = keep; await this.st.storage.put("recent", keep); }
     }
   }
 }
