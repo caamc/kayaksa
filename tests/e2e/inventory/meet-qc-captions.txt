@@ -1,0 +1,44 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+a correctly signed receipt that has expired is refused
+a line is written, once, just before the room goes quiet
+a line signed for one meeting cannot be used in another, even by the same person
+a line signed for one person cannot be used by another
+a made-up receipt is refused
+a person's copy of their own data lists what they said once each, in the order spoken
+a piece transcribed twice before either answer was handed in is one line
+a receipt handed in a second time is not shown again
+a receipt handed in again after everyone left and came back changes nothing
+a receipt handed in again after the room object has been idle long enough to be put to sleep changes nothing
+a receipt signed here with this run's own key, the way the server signs, comes out the same as the server's
+a second line for the same piece of speech in the same meeting is refused by the database itself
+a signed line whose words were changed is refused
+after a replay and a retry, the first line is in the transcript once
+four pieces, each handed in four times at once over two connections, as the receipt and as a retry's receipt, are four lines
+its line is taken on the earlier rules, once: the same receipt cannot be used twice
+no script errors
+search in the workspace covers messages and tasks and does not read meeting transcripts, so there is nothing there to show a line twice
+speech in Hindi is kept as spoken with its English beside it
+the Notes.AI record has every line once, in the order spoken
+the line is stored with the identity of its piece of speech (a fingerprint, not the speaker's address) and the time it was spoken
+the minutes are written from that transcript: the stand-in for Kayak AI was handed # lines, each once, in the order spoken
+the page names each piece of speech it sends: one run of captions, numbered upwards
+the real line is shown to everyone and written to the transcript under the speaker's name; nothing refused above was written
+the rule is per meeting, and lines stored before this change (which have no identity) are left alone
+the same words spoken as two pieces are two lines, and a third when someone else says them: nothing is matched on wording
+the transcript holds each of the # pieces of speech once (# lines), each under its own identity
+the transcript holds them in the order they were spoken, not the order they arrived
+the transcript panel in the meeting shows lines in the order spoken, though they arrived the other way round
+the transcription service signs each line together with its piece of speech: the run of captions, its number in the run, and when it was spoken
+the transcription service still signs a line for such a page, in the form that page expects
+transcribing the same piece again (a retry after a slow answer) gives a new receipt, for the same piece of speech
+what the page sent is in the transcript, each piece once
+…and its times run forwards from the first line to the last
+…and new speech is still taken
+…and so is one made to last longer than receipts are ever given
+…and written the way the meeting room writes it, a second copy changes nothing
+…one speaker's lines always follow that speaker's own numbering, even where the server's estimate of the time put a later piece first
+…or whose number in the run was changed
+…or whose run of captions was changed
+…or whose time was changed
+…or with the piece of speech taken off it
+…with the lines that arrived out of order where they were said, and the Hindi line with its English

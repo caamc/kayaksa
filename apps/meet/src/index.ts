@@ -18,7 +18,7 @@ import { people, castPublic } from "./people";
 import { calApi, calPages } from "./calendar";
 import { gate as usageGate } from "./usage";
 import { REC_PART, partRefusal, partsOf, finishRecording } from "./recordings";
-import { captionReceipt, RECEIPT_MS } from "./captions";
+import { captionReceipt, segmentAsked, RECEIPT_MS, type Segment } from "./captions";
 import { translate, langCode, langName } from "./translate";
 import { desktopDownloadsOpen, olderThan, DESKTOP_SAFE_FROM } from "../public/assets/desktop-release.js";
 type C = { Bindings: Env; Variables: { claims: MeetClaims; meeting: any } };
@@ -124,6 +124,10 @@ app.get("/ws/:room", async (c) => {
 app.post("/api/transcribe/:room", needRoom, async (c) => {
   if (!c.env.AI) return c.json({ error: "Captions are not switched on for Meet (Kayak AI is not connected). Tell your Kayak administrator.", code: "ai_off" }, 503);
   const cl = c.get("claims");
+  // The page names the piece of speech it is sending (its run of captions, the piece's number, how long
+  // ago it ended), so the same piece sent again is known for what it is. The time is taken before the
+  // audio is read, so a slow upload does not make the speech look later than it was.
+  const seg = segmentAsked(c.req.query("st"), c.req.query("seq"), c.req.query("age"), Date.now());
   if (!(await rateLimit(c.env.DB, `cap:${cl.r}:${cl.e || cl.n || "g"}:${c.req.header("CF-Connecting-IP")}`, 40, 60))) return c.json({ error: "slow down" }, 429);
   const buf = await c.req.arrayBuffer();
   if (buf.byteLength < 2000 || buf.byteLength > 1_200_000) return c.json({ text: "" });
@@ -146,19 +150,19 @@ app.post("/api/transcribe/:room", needRoom, async (c) => {
     if (!text) return c.json({ text: "" });
     const lang = String(r?.transcription_info?.language || "").toLowerCase().slice(0, 8) || (/^[\x00-\x7F]*$/.test(text) ? "en" : "");
     conf = Number.isFinite(conf) ? Math.max(0, Math.min(1, conf)) : NaN;
-    if (lang === "en") return c.json(await receipted(c, { text, lang, en: null, conf: Number.isFinite(conf) ? conf : null }));
+    if (lang === "en") return c.json(await receipted(c, { text, lang, en: null, conf: Number.isFinite(conf) ? conf : null }, seg));
     // Live translation to English: text first (fast), then the audio itself if that fails.
     let en = await toEnglish(c.env.AI, text, lang);
     if (!en) {
       const t: any = await c.env.AI.run("@cf/openai/whisper-large-v3-turbo" as any, { audio: btoa(bin), task: "translate", vad_filter: true } as any).catch(() => null);
       en = clean(t?.text);
     }
-    return c.json(await receipted(c, { text, lang: lang || null, en: en && en.toLowerCase() !== text.toLowerCase() ? en : null, conf: Number.isFinite(conf) ? conf : null }));
+    return c.json(await receipted(c, { text, lang: lang || null, en: en && en.toLowerCase() !== text.toLowerCase() ? en : null, conf: Number.isFinite(conf) ? conf : null }, seg));
   } catch (first: any) {
     try {
       const r: any = await c.env.AI.run("@cf/openai/whisper" as any, { audio: [...b] } as any);
       const text = clean(r?.text);
-      return c.json(text ? await receipted(c, { text, lang: null, en: null, conf: null, fallback: true }) : { text: "", fallback: true });
+      return c.json(text ? await receipted(c, { text, lang: null, en: null, conf: null, fallback: true }, seg) : { text: "", fallback: true });
     } catch (e: any) {
       // Say why, to the person and in the log: a silent empty caption looks like "captions don't work".
       const why = aiProblem(e, first);
@@ -168,11 +172,12 @@ app.post("/api/transcribe/:room", needRoom, async (c) => {
   }
 });
 
-/** Adds the receipt the meeting room asks for before it shows a line as a caption or writes it to the transcript. */
-async function receipted(c: any, line: { text: string; lang: string | null; en: string | null; conf: number | null; fallback?: boolean }) {
+/** Adds the receipt the meeting room asks for before it shows a line as a caption or writes it to the transcript.
+ *  The receipt covers the piece of speech the page named, when it named one (pages loaded before that do not). */
+async function receipted(c: any, line: { text: string; lang: string | null; en: string | null; conf: number | null; fallback?: boolean }, seg: Segment | null) {
   const cl: MeetClaims = c.get("claims");
   const exp = Date.now() + RECEIPT_MS;
-  return { ...line, exp, sig: await captionReceipt(c.env.MEET_SIGNING_KEY, { room: cl.r, who: cl.e || "", text: line.text, en: line.en, lang: line.lang, conf: line.conf, exp }) };
+  return { ...line, exp, ...seg, sig: await captionReceipt(c.env.MEET_SIGNING_KEY, { room: cl.r, who: cl.e || "", text: line.text, en: line.en, lang: line.lang, conf: line.conf, exp, ...seg }) };
 }
 
 /** Turns a Workers AI failure into a short reason a person can act on (never the raw provider text). */
@@ -278,10 +283,11 @@ app.post("/api/sfu/:room/close", needRoom, sfuGate, async (c) => {
 // A plain-text record of everything transcribed: UTC time, speaker, breakout room, the words as spoken,
 // the language Whisper detected (with its confidence) and an English rendering. A SHA-256 fingerprint of
 // the record is written into it and into Kayak's audit log, so any later change to a copy can be detected.
+// Lines are read in the order they were spoken (`at`), which is not always the order they reached the server.
 app.get("/api/notes/:room", needRoom, hostOnlyNotes, async (c) => {
   const id = c.req.param("room");
   const m = await c.env.DB.prepare("SELECT id, title, kind, host_name, started_at, ended_at, starts_at FROM meetings WHERE id = ?").bind(id).first<any>();
-  const { results } = await c.env.DB.prepare("SELECT at, speaker, text, text_en, lang, conf, room FROM transcript WHERE meeting_id = ? ORDER BY id").bind(id).all<any>();
+  const { results } = await c.env.DB.prepare("SELECT at, speaker, text, text_en, lang, conf, room FROM transcript WHERE meeting_id = ? ORDER BY at, id").bind(id).all<any>();
   const langs: Record<string, number> = {};
   for (const r of results) if (r.lang) langs[r.lang] = (langs[r.lang] || 0) + 1;
   const lines = results.map((r: any, i: number) => [
@@ -377,7 +383,7 @@ app.post("/api/minutes/:room", needRoom, hostOnly, async (c) => {
 
 async function makeMinutes(env: { DB: D1Database; AI?: Ai }, id: string) {
   if (!env.AI) return { error: "Minutes need Workers AI." };
-  const { results } = await env.DB.prepare("SELECT speaker, text, text_en FROM transcript WHERE meeting_id = ? ORDER BY id").bind(id).all<any>();
+  const { results } = await env.DB.prepare("SELECT speaker, text, text_en FROM transcript WHERE meeting_id = ? ORDER BY at, id").bind(id).all<any>(); // in the order spoken
   if (!results.length) return { error: "There is no transcript. Turn on captions during the meeting to get minutes." };
   const m = await env.DB.prepare("SELECT title FROM meetings WHERE id = ?").bind(id).first<any>();
   const text = results.map((r: any) => `${r.speaker}: ${r.text_en || r.text}`).join("\n").slice(-60_000);

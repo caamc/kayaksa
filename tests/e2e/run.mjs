@@ -41,6 +41,7 @@ const SUITES = [
   ["meet-suite", "activity, Meet Calls, status, profiles, settings, shortcuts, Studio, Cast"],
   ["meet-kayakers", "the Kayakers hub, whiteboard and games between colleagues"],
   ["meet-games", "the table games against Kayak AI"],
+  ["meet-qc-captions", "a piece of speech is written to the transcript once: retries, replays, restarts, order, the readers"],
   ["meet-qc-recording", "recordings are saved: long ones, on ending the meeting, when the host's tab goes"],
   ["meet-qc-room", "reconnecting, removal, Q&A privacy, captions and the transcript, floods, error screens, phones"],
   ["meet-qc-connections", "stuck media connections: restart, rebuild, relay, giving up, offline and online, sound only"],

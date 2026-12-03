@@ -288,7 +288,7 @@ function onMsg(m) {
     case "signal": return onSignal(m.from, m.data);
     case "chat": S.chat.push(m); if (S.capLang && m.from !== S.me?.id && !(S.capLang === "en" && looksEnglish(m.text))) api(`/api/translate/${room}`, { method: "POST", body: JSON.stringify({ text: m.text, to: S.capLang }) }).then((r) => { if (r.text && r.text !== m.text) { m.en = r.text; renderPanel(); } }).catch(() => {}); if (S.panel !== "chat" && m.from !== S.me?.id) { S.unread++; toast(`${m.name}: ${m.text.slice(0, 80)}`, "", 4000); } renderPanel(); badge(); return;
     case "react": return floatReact(m.e);
-    case "caption": translateCaption(m); S.captions.push(m); S.transcript.push(m); S.captions = S.captions.slice(-3); drawCaptions(); if (S.panel === "transcript") renderPanel(); setTimeout(() => { S.captions = S.captions.filter((x) => x !== m); drawCaptions(); }, 7000); return;
+    case "caption": translateCaption(m); S.captions.push(m); placeLine(m); S.captions = S.captions.slice(-3); drawCaptions(); if (S.panel === "transcript") renderPanel(); setTimeout(() => { S.captions = S.captions.filter((x) => x !== m); drawCaptions(); }, 7000); return;
     case "lobby": { const n = m.list.length > S.lobby.length; S.lobby = m.list; if (n) { chime(); toast(`${m.list[m.list.length - 1].name} is waiting to join.`, "warn", 8000); } renderPanel(); badge(); return; }
     case "room": { const before = S.room; S.room = m.room; refreshRoom(before, m.by); return; }
     case "screenFull": { const last = S.screens[S.screens.length - 1]; if (last) stopScreen(last.id); toast(`Up to ${MAX_SCREENS} screens can be shared at once.`, "warn"); return; }
@@ -1163,7 +1163,9 @@ async function startCaptions() {
     await ac.audioWorklet.addModule("/assets/capture-worklet.js");
     const node = new AudioWorkletNode(ac, "kayak-capture");
     ac.createMediaStreamSource(new MediaStream([mic])).connect(node); // your real voice, even with the voice changer on
-    const cap = { ac, node, buf: [], voiced: 0, silent: 0, paused: !S.micOn, busy: 0 };
+    // Each piece of speech sent is named: this run of captions (st) and the piece's number in it (seq). The
+    // server signs that with the words, so a piece that is sent or handed in twice is written once.
+    const cap = { ac, node, buf: [], voiced: 0, silent: 0, paused: !S.micOn, busy: 0, st: crypto.randomUUID().replace(/-/g, "").slice(0, 16), seq: 0 };
     node.port.onmessage = ({ data }) => {
       if (cap.paused) { cap.buf = []; cap.voiced = 0; return; }
       let s = 0; for (const v of data) s += v * v;
@@ -1181,6 +1183,7 @@ async function startCaptions() {
 async function flushCaption(cap) {
   const chunks = cap.buf; cap.buf = []; cap.voiced = 0; cap.silent = 0;
   if (chunks.length < 6 || cap.busy > 2) return;
+  const seq = ++cap.seq, ended = performance.now();
   const n = chunks.reduce((a, c) => a + c.length, 0);
   const pcm = new Int16Array(n); let o = 0;
   for (const c of chunks) for (const v of c) pcm[o++] = Math.max(-1, Math.min(1, v)) * 0x7fff;
@@ -1191,10 +1194,12 @@ async function flushCaption(cap) {
   new Int16Array(wav, 44).set(pcm);
   cap.busy++;
   try {
-    const r = await api(`/api/transcribe/${room}${S.myLang ? `?hint=${S.myLang}` : ""}`, { method: "POST", body: new Blob([wav], { type: "audio/wav" }) });
+    // `age` is how long ago the piece ended, so the server can place it by when it was spoken on its own clock.
+    const r = await api(`/api/transcribe/${room}?st=${cap.st}&seq=${seq}&age=${Math.round(performance.now() - ended)}${S.myLang ? `&hint=${S.myLang}` : ""}`, { method: "POST", body: new Blob([wav], { type: "audio/wav" }) });
     if (r.lang && (r.conf == null || r.conf >= 0.7)) S.myLang = r.lang;
-    // The receipt (sig) is what lets the room show this line and write it to the transcript.
-    if (r.text) send({ t: "caption", text: r.text, en: r.en || null, lang: r.lang || null, conf: r.conf ?? null, exp: r.exp, sig: r.sig });
+    // The receipt (sig) is what lets the room show this line and write it to the transcript. It covers the
+    // piece of speech as well (st, seq, at), which goes back to the room exactly as the server gave it.
+    if (r.text) send({ t: "caption", text: r.text, en: r.en || null, lang: r.lang || null, conf: r.conf ?? null, exp: r.exp, sig: r.sig, st: r.st, seq: r.seq, at: r.at });
     capStatus("ok");
   }
   catch (e) {
@@ -1202,6 +1207,8 @@ async function flushCaption(cap) {
     capStatus("error", e?.status === 429 ? "Captions are being sent too quickly from this device and were paused for a moment." : e?.status === 401 ? "Your invitation has expired, so your speech is no longer captioned. Open the meeting link again." : (e?.message && e.code ? e.message : `Your speech could not be transcribed (${e?.message || "no answer from Kayak's servers"}).`), e?.code || String(e?.status || "net"));
   } finally { cap.busy--; }
 }
+// The transcript reads in the order things were said, which is not always the order lines arrive in.
+function placeLine(m) { let i = S.transcript.length; while (i && S.transcript[i - 1].at > m.at) i--; S.transcript.splice(i, 0, m); }
 function stopCaptions() { CAP.state = "off"; CAP.msg = ""; CAP.told = ""; if (!S.cap) return; try { S.cap.node.disconnect(); S.cap.ac.close(); } catch {} S.cap = null; }
 
 // ---------------------------------------------------------------- recording (host): composed in the browser, stored in Kayak's R2
