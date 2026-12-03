@@ -44,7 +44,19 @@ const human = {
   snakes: async (p) => { await p.click("#slRoll"); },
   ludo: async (p) => { if (await p.$("#ldRoll")) await p.click("#ldRoll"); else { const t = await p.$("[data-tok]"); await t?.click({ force: true }); } },
   flip: async (p) => { const ok = await p.$(".fl-hand [data-id]:not([aria-disabled])"); if (ok) { await ok.click(); const pick = await p.waitForSelector(".fl-pick [data-c]", { timeout: 800 }).catch(() => null); if (pick) await pick.click(); } else await p.click("#fDeck"); },
-  rows: async (p) => { const cards = await p.$$(".rc"); for (const c of cards) { await c.click(); await sleep(80); const t = await p.$(".rt.can"); if (t) { await t.click(); return; } if (await p.$("#rDead")) { await p.click("#rDead"); return; } await c.click(); } },
+  // Picking a card redraws the board, so cards are looked up afresh each time, and the highlighted tiles are waited
+  // for instead of being expected within a fixed moment (a slow machine took longer, and no turn was ever taken).
+  // If no card can be played yet, that is not a turn: say so, and the pass is tried again.
+  rows: async (p) => {
+    const n = await p.$$eval(".rc", (c) => c.length);
+    for (let i = 0; i < n; i++) {
+      await p.locator(".rc").nth(i).click();
+      const go = await p.waitForSelector(".rt.can, #rDead", { timeout: 1500 }).catch(() => null);
+      if (go) { await go.click(); return; }
+      await p.locator(".rc").nth(i).click().catch(() => {});
+    }
+    throw new Error("Timeout: no card could be played on this pass");
+  },
   estates: async (p) => { const b = await p.$('[data-m="roll"]') || await p.$('[data-m="buy"]:not([disabled])') || await p.$('[data-m="end"]') || await p.$('[data-m="skip"]'); await b?.click(); },
   words: async (p) => { await p.click("#wPass"); },
 };
