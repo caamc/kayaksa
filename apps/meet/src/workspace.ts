@@ -859,7 +859,7 @@ ws.get("/me/export", async (c) => {
     D.prepare("SELECT at, kind, text, read FROM activity WHERE member_id = ? ORDER BY id DESC LIMIT 2000").bind(m.id),
     D.prepare("SELECT s.message_id, s.at saved_at, ch.name channel FROM saved_messages s JOIN messages x ON x.id = s.message_id JOIN channels ch ON ch.id = x.channel_id WHERE s.member_id = ?").bind(m.id),
     D.prepare("SELECT c.started_at, c.answered_at, c.ended_at, c.video, c.state, p.state my_part, c.caller_id = ?1 i_called FROM call_parties p JOIN calls c ON c.id = p.call_id WHERE p.member_id = ?1 ORDER BY c.started_at").bind(m.id),
-    D.prepare(`SELECT meeting_id, at, text, text_en, lang FROM transcript WHERE speaker = ?2 AND meeting_id IN (${attended}1) ORDER BY id LIMIT 20000`).bind(m.email, m.name),
+    D.prepare(`SELECT meeting_id, at, text, text_en, lang FROM transcript WHERE speaker = ?2 AND meeting_id IN (${attended}1) ORDER BY at, id LIMIT 20000`).bind(m.email, m.name),
     D.prepare(`SELECT meeting_id, overall, audio, video, ease, issues, comment, at FROM feedback WHERE name = ?2 AND meeting_id IN (${attended}1)`).bind(m.email, m.name),
     D.prepare("SELECT id, title, kind, starts_at, status, host_email = ?1 i_host FROM meetings WHERE kind != 'call' AND (host_email = ?1 OR EXISTS (SELECT 1 FROM json_each(COALESCE(invitees, '[]')) WHERE value = ?1)) ORDER BY created_at").bind(m.email),
     D.prepare("SELECT at, action, ip, ua FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 2000").bind(m.id),
