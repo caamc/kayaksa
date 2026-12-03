@@ -82,7 +82,71 @@ Two consequences:
 
 ## What the rehearsal found
 
-RESULTS-PLACEHOLDER
+Run on 3 December 2026 with wrangler 4.150.0 and local SQLite. 95 checks, all **PASS – SIMULATED**, none
+failed.
+
+| Scenario | What was done | Checks |
+|---|---|---:|
+| empty | Every migration, in one go, on a new database. And a database stopped at 0011 with no data, then taken on to 0012. | 4 |
+| representative | 0001 to 0011, then 5,382 synthetic rows (60 people, 60 conversations, 2,500 messages, 210 meetings of which 60 are call rooms, 37 recordings), then 0012. Then the Meet worker started on the result. | 30 |
+| interrupted | A 0012 that fails half-way; and a 0012 left half-done by hand, then repaired. 706 rows. | 40 |
+| large | 0001 to 0011, then 430,809 synthetic rows (1,000 people, 200,000 messages, 20,000 meetings of which 8,000 are call rooms, 2,771 recordings), then 0012. | 21 |
+
+There is no migration after 0012 in the folder on this branch, so "0012 and every later migration"
+was 0012 alone. When later ones are merged, the same command applies and checks them.
+
+**Nothing lost and nothing else touched.** Row counts were identical in all 32 tables before and after.
+A SHA-256 over every column that 0012 does not own was identical in every table, row for row.
+
+**Each backfill was right, row by row**, checked against a separate statement of the rule rather than
+the migration's own SQL:
+
+| | representative | large |
+|---|---:|---:|
+| Messages given a "last changed" time | 750 | 60,000 |
+| Edited marks cleared (reacted-to messages) | 375 | 30,000 |
+| Edited marks kept (really edited, or deleted, or reactions since removed) | 625 | 50,000 |
+| Call rooms now kind `call` | 60 | 8,000 |
+| of those, closed as cancelled / as ended / left as they were | 30 / 5 / 25 | 4,001 / 667 / 3,332 |
+| Other meetings, untouched | 150 | 12,000 |
+| Accounts changed from `fil` to `tl` | 6 | 124 |
+| Recordings; of those still in mid-upload, state kept | 37; 15 | 2,771; 1,103 |
+
+A recording in mid-upload keeps its state and gets an empty `last_part_at`. The worker then falls back
+to the time the recording started, which is what it did before.
+
+**Indexes.** All five exist, on the right table, with the right condition, and SQLite's planner chooses
+each one for the kind of query it was added for (`msg_touched` for "what changed since", `activity_unread`
+for the unread count, `meetings_status`, `members_invite`, `calls_room`).
+
+**The database is sound.** SQLite's integrity check reported `ok` (structure, NOT NULL and CHECK
+rules, indexes). The schema declares no foreign keys, so references were checked by hand: no message,
+conversation member, recording, call, call party or attendance row points at something that is not
+there. One account per email and one direct message per pair still hold. Every migration is recorded
+once, in order.
+
+**The application works on the migrated database.** The Meet worker started and answered: a guest's
+signed link to a meeting that existed before; an existing member signing in by single sign-on; their
+workspace (5 conversations); the messages in one (41); the live-update check finding changed messages
+through the new index (84); the meetings list, with no call room in it (16 meetings); their call
+history (2); the usage meters.
+
+**How long 0012 took.** On the large data set the command took 3.9 seconds by the clock. Running the
+same command again with nothing to do took 2.6 seconds, so about 1.2 seconds was the migration itself:
+two updates over 200,000 messages, five new indexes and three updates over 20,000 meetings. On the
+representative set, about 0.6 seconds. This was a two-processor test machine with a local file. It says that
+0012 is light work, far from Cloudflare's 30-second limit at many times Kayak's size today. It does not
+say how long it takes on Cloudflare.
+
+**When it stops half-way.**
+
+- A copy of 0012 with a statement that breaks the "one account per email" rule, placed after the message
+  changes, was refused. Afterwards every row of every table, and the list of tables and indexes, was
+  identical to before, and 0012 was not recorded. The real 0012 then applied and passed every check.
+- With the first four statements of 0012 run by hand, the tool refused to apply 0012:
+  "duplicate column name: last_part_at". The forward repair below (11 of the 12 statements, then the
+  record) finished it. Every check then passed, including the row-by-row backfill checks, which shows
+  that running the first update twice does no harm.
 
 ## The forward-repair plan
 
