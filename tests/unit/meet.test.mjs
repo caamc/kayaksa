@@ -50,11 +50,15 @@ test("recording: uneven parts are caught before storage is asked to join them", 
 test("recording: finishing joins the parts, or says exactly what happened", async () => {
   const run = async (parts, { fail = false } = {}) => {
     const calls = [];
+    const row = { id: "r", meeting_id: "m", r2_key: "k", upload_id: "u", parts: JSON.stringify(parts), status: "recording" };
     const env = {
-      REC: { resumeMultipartUpload: () => ({ complete: async (list) => { calls.push(["complete", list.length]); if (fail) throw new Error("storage said no"); }, abort: async () => calls.push(["abort"]) }) },
-      DB: { prepare: (q) => ({ bind: (...a) => ({ run: async () => calls.push(["status", a[0]]) }) }) },
+      // Storage: the upload, no checkpoints, and a finished file whose first bytes are those of a WebM file.
+      REC: { resumeMultipartUpload: () => ({ complete: async (list) => { calls.push(["complete", list.length]); if (fail) throw new Error("storage said no"); }, abort: async () => calls.push(["abort"]) }),
+        list: async () => ({ objects: [], truncated: false }), delete: async () => {}, get: async () => ({ arrayBuffer: async () => Uint8Array.from(Buffer.from("1a45dfa39f4286810142f7810142f2810442f381084282847765626d", "hex")).buffer }) },
+      // The database: the row is claimed by one finisher, read, and its status written (only that write is noted).
+      DB: { prepare: (q) => ({ bind: (...a) => ({ run: async () => { if (/SET status = /.test(q)) calls.push(["status", a[0]]); return { meta: { changes: 1 } }; }, first: async () => row }) }) },
     };
-    const out = await REC.finishRecording(env, { id: "r", meeting_id: "m", r2_key: "k", upload_id: "u", parts: JSON.stringify(parts) }, fail === "salvaged" ? "salvaged" : "stopped");
+    const out = await REC.finishRecording(env, row, fail === "salvaged" ? "salvaged" : "stopped");
     return { out, calls };
   };
   const full = { partNumber: 1, etag: "a", size: REC.REC_PART }, tail = { partNumber: 2, etag: "b", size: 99 };

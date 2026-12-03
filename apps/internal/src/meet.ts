@@ -16,6 +16,7 @@ import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail
 import { signMeet, newRoomId, type MeetRole } from "../../../packages/core/src/meettoken";
 import { decideAccess, accessFacts, accessOf, defaultAccess, isAccess, isParty, mayJoin, hostOf, ACCESS_LABEL, type Decision } from "../../../packages/core/src/meetaccess";
 import { meetUrl, siteOrigin, PRODUCTION } from "../../../packages/core/src/site";
+import { containerOf, downloadHeaders, endedNote, fileOf, REC_HEAD } from "../../../packages/core/src/recording";
 import { Env, User, atLeast } from "./env";
 
 type V = { Bindings: Env; Variables: { user: User } };
@@ -148,14 +149,15 @@ meet.get("/:id", async (c) => {
     // named here, so the portal can be published before or after Meet's own database change.)
     D.prepare("SELECT at, speaker, text, text_en, lang FROM transcript WHERE meeting_id = ? ORDER BY at, id LIMIT 5000").bind(id),
     D.prepare("SELECT summary, created_at FROM minutes WHERE meeting_id = ?").bind(id),
-    D.prepare("SELECT id, size, by_name, started_at, ended_at, status FROM recordings WHERE meeting_id = ? ORDER BY started_at").bind(id),
+    // Every column, so this page works whether or not Meet's newest columns (how it ended, its type) are there yet.
+    D.prepare("SELECT * FROM recordings WHERE meeting_id = ? ORDER BY started_at").bind(id),
     D.prepare("SELECT name, role, overall, audio, video, ease, issues, comment, at FROM feedback WHERE meeting_id = ? ORDER BY id").bind(id),
   ]) : [none, none, none, none, none];
   return c.json({
     meeting: party ? { ...m, access, invitees: JSON.parse(m.invitees || "[]") } : { ...card(m), invitees: [] }, manage: owner, owner, party, accessLabel: ACCESS_LABEL[access],
     // No guest link for a Highly confidential meeting: nobody joins it on a link.
     links: { mine: await staffLink(c, m, u, d), guest: owner && access !== "confidential" ? await guestLink(c, m) : null, staff: `${meetUrl(c.env)}/${m.id}` },
-    attendance: att.results, transcript: tr.results, minutes: mi.results[0] || null, recordings: rec.results, feedback: fb.results,
+    attendance: att.results, transcript: tr.results, minutes: mi.results[0] || null, recordings: rec.results.map(recordingView), feedback: fb.results,
   });
 });
 
@@ -221,11 +223,19 @@ meet.get("/:id/rec/:rid", async (c) => {
   if (!m || !(owns(u, m) || isParty(await standing(c, m, u)))) return c.json({ error: "Only the host and the people invited can download recordings." }, 403);
   const r = await D.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ? AND status = 'ready'").bind(c.req.param("rid"), m.id).first<any>();
   if (!r || !c.env.MEET_REC) return c.json({ error: "Recording not found." }, 404);
+  // The type and the extension come from what the file is: recorded when it was closed or, for a recording
+  // made before that was kept, read now from its first bytes. (Safari records MP4; older recordings were
+  // all named .webm.) A file that is neither is handed over as a plain file, never as a video it is not.
+  let kind = r.container || "";
+  if (!kind) { const head = await c.env.MEET_REC.get(r.r2_key, { range: { offset: 0, length: REC_HEAD } }); kind = containerOf(head ? await head.arrayBuffer() : null); }
   const o = await c.env.MEET_REC.get(r.r2_key);
   if (!o) return c.json({ error: "Recording not found." }, 404);
   await audit(c, c.env.DB, u.id, "meet.recording_downloaded", { id: m.id, recording: r.id });
-  return new Response(o.body, { headers: { "Content-Type": "video/webm", "Content-Disposition": `attachment; filename="${m.title.replace(/[^\w -]+/g, "").slice(0, 60) || "meeting"} ${r.started_at.slice(0, 10)}.webm"`, "Cache-Control": "private, no-store" } });
+  return new Response(o.body, { headers: downloadHeaders(kind, m.title, r.started_at) });
 });
+
+/** A recording as the portal lists it: what it is, and plainly how it ended. Never the storage details. */
+const recordingView = (r: any) => ({ id: r.id, size: r.size, by_name: r.by_name, started_at: r.started_at, ended_at: r.ended_at, status: r.status, type: r.container ? fileOf(r.container).label : "", ended: endedNote(r), checksum: r.checksum || "" });
 
 // ---------------------------------------------------------------- feedback and improvement log (admins)
 meet.get("/x/quality", async (c) => {

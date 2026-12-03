@@ -45,6 +45,7 @@ const SUITES = [
   ["meet-games", "the table games against Kayak AI"],
   ["meet-qc-captions", "a piece of speech is written to the transcript once: retries, replays, restarts, order, the readers"],
   ["meet-qc-recording", "recordings are saved: long ones, on ending the meeting, when the host's tab goes"],
+  ["meet-qc-recording-recovery", "recordings survive a killed browser, failed uploads and a full browser; played back; WebM and MP4"],
   ["meet-qc-room", "reconnecting, removal, Q&A privacy, captions and the transcript, floods, error screens, phones"],
   ["meet-qc-connections", "stuck media connections: restart, rebuild, relay, giving up, offline and online, sound only"],
   ["meet-qc-privacy", "what one client can see of another; downloading and erasing your own data"],

@@ -383,6 +383,9 @@ export class Room {
         if (closed && (m.captions === true || m.recording)) { this.send(ws, { t: "toast", text: "This meeting is Highly confidential, so it can't be recorded or captioned." }); break; }
         if (typeof m.captions === "boolean") this.room!.captions = m.captions;
         if ("recording" in m) {
+          // After Stop the host's own page closes the recording. Should that never arrive (the page went, or
+          // could not reach us), the recording is closed here a little later with what was uploaded.
+          if (!m.recording && this.room!.recBy === me.id) { this.room!.salvageAt = Date.now() + this.salvageMs(); await this.arm(); }
           this.room!.recording = m.recording ? me.name : null;
           this.room!.recBy = m.recording ? me.id : null;
           this.room!.recId = m.recording && typeof m.rec === "string" ? m.rec.slice(0, 64) : null;

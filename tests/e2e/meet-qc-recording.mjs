@@ -4,11 +4,15 @@
 // Run with `npm run e2e -- meet-qc-recording`. It records about a minute of video in all.
 import { BASE, UA, ROOM, TOWNHALL, link, launch, joinRoom, fakeScreens, newMeeting, sql, r2get, toasts, ok, note, summary, sleep } from "./lib/meet.mjs";
 
+import { WEBM_HEAD } from "./lib/recording.mjs";
+
 const MiB = 1024 * 1024, PART = 5 * MiB;
 const host = link(ROOM, "host", "Anuj Agarwal", "anuj@kayaksa.com"), member = link(ROOM, "member", "Ria Mehta", "ria@kayaksa.com");
 const H = (t) => ({ "X-Meet-Token": t, "User-Agent": UA, Origin: BASE });
 const post = (p, t = host) => fetch(BASE + p, { method: "POST", headers: { ...H(t), "Content-Type": "application/json" }, body: "{}" });
-const put = (p, bytes, t = host) => fetch(BASE + p, { method: "PUT", headers: H(t), body: new Uint8Array(bytes) });
+// A recording is now saved only when it starts as a video file does, so these made-up parts start as WebM.
+const video = (n) => { const b = new Uint8Array(n); b.set(WEBM_HEAD.subarray(0, Math.min(n, WEBM_HEAD.length))); return b; };
+const put = (p, bytes, t = host) => fetch(BASE + p, { method: "PUT", headers: H(t), body: video(bytes) });
 const row = (id) => sql(`SELECT status, size, r2_key, parts FROM recordings WHERE id = '${id}'`)[0];
 const start = async () => (await post(`/api/rec/${ROOM}/start`)).json();
 

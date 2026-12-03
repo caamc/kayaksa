@@ -57,7 +57,7 @@ const S = {
   peers: new Map(), // id -> { info, pc, polite, makingOffer, ignoreOffer, settingAnswer, streams:{cam,screens:{}}, screenIds:[], quality, and the watchdog's: epoch, w, v, relayOnly, theirLite }
   screens: [], // screens I am presenting (up to 4 across the whole room)
   room: {}, panel: null, unread: 0, lobby: [], chat: [], captions: [], transcript: [],
-  layout: "auto", rec: null, cap: null, ended: false, leaving: false, stats: { rtt: [], loss: [] }, joinedAt: 0, retries: 0,
+  layout: "auto", rec: null, saving: new Set(), cap: null, ended: false, leaving: false, stats: { rtt: [], loss: [] }, joinedAt: 0, retries: 0,
   capLang: (() => { try { const v = localStorage.getItem("km:caplang"); return v !== null ? v : localStorage.getItem("km:en") === "0" ? "" : "en"; } catch { return "en"; } })(),
   devices: { mic: localStorage.getItem("km:mic") || "", cam: localStorage.getItem("km:cam") || "" },
   qa: [], br: null, myLang: "", liveQ: null,
@@ -275,6 +275,7 @@ function onMsg(m) {
       // Tell the room how things really stand: after a reconnect a hand may be up and screens may be shared.
       send({ t: "state", mic: S.micOn, cam: S.camOn, hand: S.hand, screen: S.screens.length, vc: voiceOn(), av: !!S.avatar.on });
       if (S.rec) send({ t: "room", recording: true, rec: S.rec.id }); // still recording through the drop
+      else if (isHost() && !S.recChecked) { S.recChecked = true; recRecover(); } // a recording this page was making before it was reloaded
       if (S.dropped) { S.dropped = false; toast("You're back in the meeting.", "", 3000); }
       if (S.room.sfu) sfuStart();
       if (S.voice !== "natural") applyVoice().then(() => send({ t: "state", vc: voiceOn() }));
@@ -821,7 +822,7 @@ function roomUi() {
   app.innerHTML = `
   <div class="top"><img src="/_shared/logos/MeetByKayak_Logo_Reversed.svg" alt="Meet by Kayak"><span class="title" id="ttl"></span>
     <span class="pill hide-sm" id="accpill" title="${esc(closedMeeting() ? CLOSED_NOTE : accessLine(S.info.access))}">${esc(accessLabel(S.info.access))}</span>
-    <span class="pill rec" id="recpill" hidden><i></i> Recording</span><span class="pill" id="cappill" hidden>${ic("cc")} <span id="captxt">Captions on</span></span>
+    <span class="pill rec" id="recpill" hidden><i></i> Recording<span id="recstat"></span></span><span class="pill" id="cappill" hidden>${ic("cc")} <span id="captxt">Captions on</span></span>
     <span class="pill e2e hide-sm" title="Audio and video are encrypted. They travel directly between browsers, or through Kayak's media service in a town hall. With captions on, speech is also sent to Kayak's servers to be transcribed.">${ic("lock")} Encrypted</span><span class="pill" id="clock">0:00</span></div>
   <div class="main"><div class="stage"><div class="grid" id="grid"></div><div class="caps" id="caps" aria-live="polite"></div></div><aside class="side" id="side" hidden></aside></div>
   <div class="bar" id="bar"></div>`;
@@ -839,8 +840,8 @@ function roomUi() {
     if (e.key.toLowerCase() === "d") { e.preventDefault(); setMic(!S.micOn); }
     if (e.key.toLowerCase() === "e") { e.preventDefault(); setCam(!S.camOn); }
   });
-  // Closing the tab while a recording is still being saved would lose its last part: ask first.
-  window.addEventListener("beforeunload", (e) => { if (S.rec || S.saving) { e.preventDefault(); e.returnValue = ""; } });
+  // Closing the tab while a recording is running or still being saved would lose its last seconds: ask first.
+  window.addEventListener("beforeunload", (e) => { if (S.rec || S.saving.size) { e.preventDefault(); e.returnValue = ""; } });
   window.addEventListener("pagehide", (e) => { if (e.persisted) return; S.leaving = true; S.ws?.close(); });
   bar();
 }
@@ -857,7 +858,7 @@ function bar() {
     <button class="kc hide-sm" id="breact" data-tip="React" aria-label="React">${ic("smile")}</button>
     <span class="sep"></span>
     <button class="kc ${S.room.captions ? "on" : ""} hide-sm" id="bcc" data-tip="${isHost() ? (S.room.captions ? "Turn captions off" : "Turn captions on") : "Transcript"}" aria-label="Captions">${ic("cc")}</button>
-    ${isHost() ? `<button class="kc ${S.rec ? "off" : ""} hide-sm" id="brec" data-tip="${S.rec ? "Stop recording" : "Record"}" aria-label="Record">${ic("rec")}</button>` : ""}
+    ${isHost() ? `<button class="kc ${S.rec ? "off" : ""} hide-sm" id="brec" data-tip="${!recType() ? "This browser can't record" : S.rec ? "Stop recording" : "Record"}" aria-label="${recType() ? "Record" : "Record: not available in this browser"}"${recType() ? "" : ' aria-disabled="true" style="opacity:.5"'}>${ic("rec")}</button>` : ""}
     <button class="kc" id="bchat" data-tip="Chat" aria-label="Chat">${ic("chat")}${S.unread ? `<span class="badge">${S.unread}</span>` : ""}</button>
     ${qaInBar() ? `<button class="kc ${S.panel === "qa" ? "on" : ""}" id="bqa" data-tip="Q&amp;A" aria-label="Questions and answers">${ic("qa")}${qaOpen() ? `<span class="badge">${qaOpen()}</span>` : ""}</button>` : ""}
     <button class="kc" id="bppl" data-tip="People" aria-label="People">${ic("people")}${isHost() && S.lobby.length ? `<span class="badge">${S.lobby.length}</span>` : `<span class="badge" style="background:#ffffff30;color:#fff">${[...S.peers.values()].filter((x) => together(x.info)).length + 1}</span>`}</button>
@@ -882,7 +883,7 @@ function bar() {
       [`${ic("hand")} ${S.hand ? "Lower hand" : "Raise hand"}`, toggleHand],
       [`${ic("smile")} React`, () => setTimeout(() => react($("#bmore")), 0)],
       [`${ic("cc")} ${isHost() ? (S.room.captions ? "Turn captions off" : "Turn captions on") : "Captions and transcript"}`, captions],
-      ...(isHost() ? [[`${ic("rec")} ${S.rec ? "Stop recording" : "Record"}`, () => (S.rec ? stopRecording() : startRecording())]] : []),
+      ...(isHost() ? [[`${ic("rec")} ${!recType() ? "Record (not available in this browser)" : S.rec ? "Stop recording" : "Record"}`, () => (S.rec ? stopRecording() : startRecording())]] : []),
     ] : []),
     [`${ic("layout")} ${S.layout === "speaker" ? "Grid view" : "Speaker view"}`, () => { S.layout = S.layout === "speaker" ? "auto" : "speaker"; render(); }],
     [`${ic("notes")} Notes.AI transcript`, () => panel("transcript")],
@@ -1221,16 +1222,40 @@ function placeLine(m) { let i = S.transcript.length; while (i && S.transcript[i 
 function stopCaptions() { CAP.state = "off"; CAP.msg = ""; CAP.told = ""; if (!S.cap) return; try { S.cap.node.disconnect(); S.cap.ac.close(); } catch {} S.cap = null; }
 
 // ---------------------------------------------------------------- recording (host): composed in the browser, stored in Kayak's R2
+// The recorder hands over what it has made every couple of seconds. Two things then go to Kayak's storage
+// side by side. Parts of exactly rec.PART bytes, because storage joins only equal parts (the last part is
+// whatever is left). And, ahead of them, checkpoints: the bytes of the part that is still filling. If this
+// browser vanishes, the server closes the recording from the parts and the checkpoints it holds, so only
+// the last few seconds can be lost. What waits here for upload is limited (rec.maxHeld).
+const MiB = 1024 * 1024;
+// WebM where the browser can record it (Chrome, Edge, Firefox), MP4 where it can't (Safari).
+const REC_TYPES = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4"];
+const REC_NONE = "This browser can't record a meeting. Use a current version of Chrome, Edge, Firefox or Safari.";
+const REC_TRIES = 12; // more attempts at one upload once the recorder has stopped (about two and a half minutes)
+let recKind;
+/** The type this browser's recorder will be asked for, or "" when it can record none of them. */
+const recType = () => (recKind ??= (() => { try { return window.MediaRecorder ? REC_TYPES.find((m) => MediaRecorder.isTypeSupported(m)) || "" : ""; } catch { return ""; } })());
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const clockOf = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const mb = (n) => `${(Math.max(0, n) / MiB).toFixed(1)} MB`;
+const sha256 = async (blob) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
 async function startRecording() {
+  if (S.rec || S.recStarting) return;
   if (closedMeeting()) return void toast(CLOSED_NOTE, "warn", 7000);
+  if (!recType()) return void toast(REC_NONE, "warn", 9000);
+  S.recStarting = true;
+  let rec = null;
   try {
-    const r = await api(`/api/rec/${room}/start`, { method: "POST" });
     const W = 1280, H = 720;
     const canvas = Object.assign(document.createElement("canvas"), { width: W, height: H });
     const g = canvas.getContext("2d");
     const ac = new AudioContext(); const dest = ac.createMediaStreamDestination();
     const added = new Set();
-    const rec = { id: r.id, partSize: r.partSize || 5 * 1024 * 1024, part: 1, buf: [], bufSize: 0, tiles: () => [], ac, dest,
+    // chunks: what the recorder has handed over and may still have to be sent; chunks[0] starts at byte `base`
+    // of the recording. total: bytes recorded. done: whole parts the server has. ck: how far (in bytes from the
+    // start) the server holds the recording, parts and checkpoints together. marks: bytes against time.
+    rec = { id: "", PART: 5 * MiB, maxHeld: 60 * MiB, chunks: [], base: 0, total: 0, marks: [], done: 0, ck: 0, trouble: 0, tries: 0, tiles: () => [], ac, dest,
       addStream(st) { const t = st?.getAudioTracks()[0]; if (!t || added.has(t.id)) return; added.add(t.id); try { ac.createMediaStreamSource(new MediaStream([t])).connect(dest); } catch {} } };
     rec.addStream(S.local); for (const st of S.screens) rec.addStream(st);
     for (const x of S.peers.values()) { rec.addStream(x.streams.cam); for (const st of Object.values(x.streams.screens)) rec.addStream(st); }
@@ -1250,63 +1275,196 @@ async function startRecording() {
       if (logo.complete) g.drawImage(logo, W - 170, 12, 156, 42);
     };
     rec.timer = setInterval(draw, 1000 / 20);
-    const stream = new MediaStream([...canvas.captureStream(20).getVideoTracks(), ...dest.stream.getAudioTracks()]);
-    const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m));
-    rec.mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 });
-    rec.mr.ondataavailable = (e) => { if (!e.data.size) return; rec.buf.push(e.data); rec.bufSize += e.data.size; if (rec.bufSize >= rec.partSize) cutParts(rec); };
-    rec.mr.start(4000);
+    rec.stream = new MediaStream([...canvas.captureStream(20).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    rec.mr = new MediaRecorder(rec.stream, { mimeType: recType(), videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 });
+    // The server names the file after the type the recorder itself reports, and checks the first bytes against it.
+    const r = await api(`/api/rec/${room}/start`, { method: "POST", body: JSON.stringify({ mime: rec.mr.mimeType || recType() }) });
+    Object.assign(rec, { id: r.id, PART: r.partSize || rec.PART, maxHeld: r.maxHeld || rec.maxHeld, tail: !!r.checkpoints && !!crypto.subtle });
+    rec.mr.ondataavailable = (e) => recData(rec, e.data);
+    rec.t0 = performance.now();
+    rec.mr.start(r.sliceMs || 4000);
+    rec.tick = setInterval(recStatus, 1000);
+    try { sessionStorage.setItem("km:rec:" + room, rec.id); } catch {}
     S.rec = rec;
     render();
     send({ t: "room", recording: true, rec: rec.id });
-  } catch (e) { toast(e.message || "Recording couldn't start.", "warn"); }
+  } catch (e) { if (rec) recTidy(rec); toast(e.message || "Recording couldn't start.", "warn"); }
+  S.recStarting = false;
 }
-// Storage joins the parts of a recording only when every part except the last is exactly the same size.
-// So what has been recorded is cut into parts of exactly rec.partSize bytes; whatever is left over waits
-// for more, or goes up as the last part when the recording stops.
-function cutParts(rec, last = false) {
-  let all = new Blob(rec.buf, { type: "video/webm" });
-  while (all.size >= rec.partSize) { uploadPart(rec, all.slice(0, rec.partSize), false); all = all.slice(rec.partSize); }
-  if (last && all.size) { uploadPart(rec, all, true); all = new Blob([]); }
-  rec.buf = all.size ? [all] : []; rec.bufSize = all.size;
-  return rec.chain || Promise.resolve();
+
+/** The recorder handed over more of the recording. */
+function recData(rec, blob) {
+  if (!blob.size) return;
+  rec.chunks.push(blob); rec.total += blob.size;
+  rec.marks.push({ end: rec.total, t: performance.now() - rec.t0 });
+  // This browser holds a recording only until it is uploaded. When uploads have fallen too far behind,
+  // recording stops while everything recorded so far can still be sent.
+  if (S.rec === rec && !rec.capped && rec.total - rec.done * rec.PART >= rec.maxHeld) {
+    rec.capped = true;
+    toast(`Recording has stopped: ${mb(rec.total - Math.max(rec.done * rec.PART, rec.ck))} are waiting to be uploaded, and this browser can't hold more. What is saved is kept, and the rest is still being sent. Check your connection.`, "warn", 0);
+    stopRecording();
+  }
+  recParts(rec); recTail(rec);
 }
-function uploadPart(rec, blob, last) {
-  const n = rec.part++;
-  const put = async () => {
-    if (rec.closed) return;
-    for (let i = 0; i < 4; i++) {
-      const r = await fetch(`/api/rec/${room}/${rec.id}/${n}${last ? "?last=1" : ""}`, { method: "PUT", headers: { "X-Meet-Token": token || "" }, body: blob }).catch(() => null);
-      if (r?.ok) return;
-      if (r?.status === 404) {
-        // Closed on the server while this page was cut off for several minutes: everything sent before that is saved.
-        rec.closed = true;
-        return void toast("This recording was closed while you were disconnected. What was recorded until then is saved. Start a new recording to carry on.", "warn", 0);
-      }
-      if (r && r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) { rec.refused = (await r.json().catch(() => ({}))).error || ""; break; } // a refusal won't change on retry
-      await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
+const recSlice = (rec, from, to) => new Blob(rec.chunks).slice(from - rec.base, to - rec.base);
+/** How much of the recording, in time, lies within its first `bytes` bytes. */
+const recSavedMs = (rec, bytes) => { for (let i = rec.marks.length - 1; i >= 0; i--) if (rec.marks[i].end <= bytes) return rec.marks[i].t; return 0; };
+
+// Whole parts, one at a time and in order: a recording with a hole in it does not play.
+function recParts(rec) { return (rec.sending = (rec.sending || Promise.resolve()).then(() => recPartsRun(rec)).catch(() => {})); }
+async function recPartsRun(rec) {
+  for (;;) {
+    if (rec.dead || rec.gaveUp || rec.sentLast) return;
+    const from = rec.done * rec.PART, have = rec.total - from, last = !!rec.stopped && have < rec.PART;
+    if (have <= 0 || (have < rec.PART && !last)) return;
+    const n = rec.done + 1;
+    const out = await recPut(rec, `/api/rec/${room}/${rec.id}/${n}${last ? "?last=1" : ""}`, recSlice(rec, from, from + (last ? have : rec.PART)), (st) => st.next > n);
+    if (!out) return;
+    rec.done = n; rec.sentLast = last; rec.ck = Math.max(rec.ck, Math.min(rec.total, n * rec.PART));
+    // The server has the part, so this browser lets go of it.
+    const all = new Blob(rec.chunks), cut = Math.min(rec.total, n * rec.PART) - rec.base;
+    rec.chunks = all.size > cut ? [all.slice(cut)] : []; rec.base += cut;
+    recStatus();
+  }
+}
+// Checkpoints: whatever of the unfinished part the server does not hold yet, after every handover. They wait
+// when whole parts are queuing (those come first on a slow connection), and once the recorder has stopped.
+function recTail(rec) {
+  if (!rec.tail || rec.tailing) return;
+  rec.tailing = true;
+  recTailRun(rec).catch(() => {}).finally(() => { rec.tailing = false; recStatus(); });
+}
+async function recTailRun(rec) {
+  for (let turn = 0; turn < 40; turn++) {
+    if (rec.dead || rec.stopped || rec.total - rec.done * rec.PART >= 2 * rec.PART) return;
+    const from = Math.max(rec.ck, rec.done * rec.PART);
+    if (from >= rec.total) return;
+    const part = Math.floor(from / rec.PART) + 1, end = Math.min(rec.total, part * rec.PART);
+    if (part > rec.done + 2) return; // checkpoints run at most one whole part ahead of the uploaded parts
+    const out = await recPut(rec, `/api/rec/${room}/${rec.id}/tail/${part}/${from % rec.PART}`, recSlice(rec, from, end), (st) => st.held >= end, true);
+    if (!out) return;
+    if (out.sync) {
+      // The server's copy ends somewhere else: carry on from there. (The same place means it is waiting for a part.)
+      const at = Math.min(rec.total, Math.max(Number(out.sync.held) || 0, rec.done * rec.PART));
+      if (at === from) return;
+      rec.ck = at; continue;
     }
-    rec.lost = (rec.lost || 0) + 1;
-    toast(rec.refused || `Part ${n} of the recording could not be uploaded after several tries, so about ${Math.round(blob.size / 200000)} seconds will be missing. Check your connection.`, "warn", 10000);
-  };
-  rec.chain = (rec.chain || Promise.resolve()).then(put);
-  return rec.chain;
+    rec.ck = Math.max(rec.ck, end);
+  }
+}
+/**
+ * Sends one part or one checkpoint until the server has it. After a failure it waits 1, 2, 4, 8 and then
+ * 15 seconds between attempts, and first asks the server what it holds (`has`), because it may be the
+ * answer that was lost and not the upload. While recording, the limit on what this browser may hold ends
+ * the attempts; after that, REC_TRIES more are made. Returns null when the upload will not happen.
+ */
+async function recPut(rec, path, blob, has, checkpoint = false) {
+  const sum = crypto.subtle ? await sha256(blob) : "";
+  for (let i = 0; ; i++) {
+    if (rec.dead || (checkpoint && rec.stopped)) return null;
+    const r = await fetch(path, { method: "PUT", headers: { "X-Meet-Token": token || "", ...(sum ? { "X-Rec-Sha256": sum } : {}) }, body: blob }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (r?.ok) { rec.trouble = 0; return j; }
+    if (r?.status === 404 && j.code === "rec_closed") { recClosed(rec); return null; }
+    if (r?.status === 409 && j.code === "rec_sync") return { sync: j };
+    // A refusal that sending again won't change (a damaged upload, code rec_sum, is sent again).
+    if (r && r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429 && j.code !== "rec_sum") { recRefused(rec, j.error || `The server refused part of the recording (${r.status}).`); return null; }
+    rec.trouble = i + 1; recStatus();
+    if (rec.stopped && ++rec.tries > REC_TRIES) { rec.gaveUp = true; return null; }
+    await wait(Math.min(1000 * 2 ** i, 15000));
+    const st = await api(`/api/rec/${room}/${rec.id}/state`).catch(() => null);
+    if (st && st.status !== "recording") { recClosed(rec, st); return null; }
+    if (st && has(st)) { rec.trouble = 0; return {}; }
+  }
+}
+/** The server closed this recording while this page could not reach it (it does, a few minutes after losing the host). */
+async function recClosed(rec, st) {
+  if (rec.closed) return;
+  rec.closed = rec.dead = true;
+  st ||= await api(`/api/rec/${room}/${rec.id}/state`).catch(() => null);
+  toast(`This recording was closed while you were disconnected. ${st?.status === "ready" ? `It is saved up to ${clockOf(recSavedMs(rec, st.size))}.` : "What was uploaded until then is kept."} Start a new recording to carry on.`, "warn", 0);
+  if (S.rec === rec) stopRecording();
+}
+function recRefused(rec, why) {
+  if (rec.dead) return;
+  rec.dead = true; rec.refused = why;
+  if (S.rec === rec) stopRecording();
+}
+/** What the host sees beside "Recording": how far the recording is safe on Kayak's side, or what is in the way. */
+function recStatus() {
+  const el = $("#recstat"), rec = S.rec;
+  if (!el) return;
+  if (!rec) { el.textContent = ""; return; }
+  const held = Math.max(rec.done * rec.PART, rec.ck), waiting = `${mb(rec.total - held)} waiting`;
+  const [what, how] = rec.trouble ? ["reconnecting, ", waiting] : rec.total - rec.done * rec.PART >= 2 * rec.PART ? ["uploading, ", waiting] : ["saved to ", clockOf(recSavedMs(rec, held))];
+  el.innerHTML = `· <span class="hide-sm">${what}</span>${how}`;
+  el.title = `Recording: ${what}${how}`;
+}
+function recTidy(rec) {
+  clearInterval(rec.timer); clearInterval(rec.tick);
+  rec.stream?.getTracks().forEach((t) => t.stop());
+  try { rec.ac.close(); } catch {}
+  rec.chunks = [];
+  try { if (sessionStorage.getItem("km:rec:" + room) === rec.id) sessionStorage.removeItem("km:rec:" + room); } catch {}
 }
 // Stops the recording and saves it. Runs whenever recording must end: the host presses Stop or leaves, the
-// meeting is ended for everyone, or the connection is lost for good. Safe to call twice.
+// meeting is ended for everyone, the connection is lost for good, or uploads fell too far behind. Safe to
+// call twice. The host is told what was saved, and exactly what was not.
 async function stopRecording() {
   const rec = S.rec; if (!rec) return;
-  S.rec = null; S.saving = rec; bar();
+  S.rec = null; S.saving.add(rec); bar(); recStatus();
   send({ t: "room", recording: false });
+  const length = performance.now() - rec.t0;
   await new Promise((ok) => { const t = setTimeout(ok, 4000); rec.mr.onstop = () => { clearTimeout(t); ok(); }; try { rec.mr.stop(); } catch { ok(); } });
-  clearInterval(rec.timer);
-  await cutParts(rec, true);
-  try {
-    if (!rec.closed) await api(`/api/rec/${room}/${rec.id}/finish`, { method: "POST" });
-    if (!rec.closed) toast(rec.lost ? `Recording saved, with ${rec.lost} part${rec.lost === 1 ? "" : "s"} missing. Find it in Kayak Meet on the internal portal.` : "Recording saved. Find it in Kayak Meet on the internal portal.", "", 8000);
+  clearInterval(rec.timer); clearInterval(rec.tick);
+  rec.stopped = true;
+  const busy = rec.closed ? null : toast("Saving the recording…", "", 0);
+  const tick = setInterval(() => { if (busy) busy.firstChild.textContent = rec.trouble ? `Saving the recording: reconnecting, ${mb(rec.total - Math.max(rec.done * rec.PART, rec.ck))} waiting…` : "Saving the recording…"; }, 1000);
+  await recParts(rec); // whatever is left goes up; the remainder is the last part
+  let out = null, err = null;
+  if (!rec.closed) try { out = await recFinish(rec); } catch (e) { err = e; }
+  clearInterval(tick); busy?.remove();
+  if (!rec.closed) recSay(rec, out, err, length);
+  S.saving.delete(rec);
+  recTidy(rec);
+}
+/** Asks the server to close the recording. Asking again is harmless, so no answer, a busy server or a
+ *  storage fault is asked about again (five more times); a plain refusal is the answer. */
+async function recFinish(rec) {
+  for (let i = 0; ; i++) {
+    try { return await api(`/api/rec/${room}/${rec.id}/finish`, { method: "POST", body: JSON.stringify({ bytes: rec.total }) }); }
+    catch (e) {
+      if (i >= 5 || (e.status && e.status < 500 && e.code !== "rec_busy")) throw e;
+      await wait(Math.min(1000 * 2 ** i, 15000));
+    }
   }
-  catch (e) { toast(`The recording was NOT saved. ${e.message}`, "warn", 0); }
-  S.saving = null;
-  try { rec.ac.close(); } catch {}
+}
+function recSay(rec, out, err, length) {
+  const where = "Find it in Kayak Meet on the internal portal.", why = rec.refused ? ` ${rec.refused}` : "";
+  const held = Math.max(rec.done * rec.PART, rec.ck);
+  if (!out && !err?.status) return void toast(`This browser could not reach Kayak to close the recording. It is saved up to ${clockOf(recSavedMs(rec, held))} of ${clockOf(length)}, and Kayak closes it with that within a few minutes.${why}`, "warn", 0);
+  if (!out) return void toast(`The recording was NOT saved. ${err.message}${why}`, "warn", 0);
+  if (out.status === "empty") return void toast(`The recording was NOT saved: none of it reached Kayak.${why}`, "warn", 0);
+  if (out.complete) return void toast(`Recording saved (${clockOf(length)}, ${mb(out.size)}). ${where}`, "", 8000);
+  const got = recSavedMs(rec, out.size);
+  toast(`Recording saved up to ${clockOf(got)} of ${clockOf(length)}. The last ${Math.max(1, Math.round((length - got) / 1000))} seconds could not be uploaded.${why} ${where}`, "warn", 0);
+}
+// A page that was reloaded while recording has lost its recorder, and a new recorder cannot add to the old
+// file. So the recording it was making is closed with what Kayak holds, and the host is told. (Bytes still
+// arriving mean another tab is making that recording: it is left alone.)
+async function recRecover() {
+  let id = "";
+  try { id = sessionStorage.getItem("km:rec:" + room) || ""; sessionStorage.removeItem("km:rec:" + room); } catch {}
+  for (let i = 0; id && i < 12; i++) {
+    let st = null;
+    try { st = await api(`/api/rec/${room}/${id}/state`); } catch (e) { if (e.status) return; } // not found, or not ours to close
+    let out = st && st.status !== "recording" ? st : null;
+    if (st && !out && st.idleMs >= 10000) out = await api(`/api/rec/${room}/${id}/finish`, { method: "POST", body: "{}" }).catch(() => null);
+    if (out) return void toast(out.status === "ready" ? `The recording you were making stopped when this page was reloaded. It is saved (${mb(out.size)}); the last few seconds may be missing. Press Record to start a new one.`
+      : out.status === "empty" ? "The recording you were making stopped when this page was reloaded, before any of it was saved. Press Record to start again."
+      : "The recording you were making stopped when this page was reloaded, and it could not be saved. Tell your Kayak administrator.", "warn", 0);
+    await wait(3000);
+  }
 }
 
 // ---------------------------------------------------------------- connection quality
