@@ -61,7 +61,8 @@ export async function startPortal() {
   cfg.main = join(APP, cfg.main);
   cfg.assets.directory = join(APP, cfg.assets.directory);
   for (const d of cfg.d1_databases || []) if (d.migrations_dir) d.migrations_dir = join(APP, d.migrations_dir);
-  cfg.vars = { ...cfg.vars, MEET_SIGNING_KEY: KEY, AUTH_ENCRYPTION_KEY: crypto.randomBytes(32).toString("base64"), SITE_URL: `http://localhost:${port}` };
+  // MEET_URL: the links and the sign-in hand-over the portal writes point at the Meet worker under test.
+  cfg.vars = { ...cfg.vars, MEET_SIGNING_KEY: KEY, AUTH_ENCRYPTION_KEY: crypto.randomBytes(32).toString("base64"), SITE_URL: `http://localhost:${port}`, MEET_URL: BASE };
   const CONFIG = join(RUN, "internal.wrangler.json");
   writeFileSync(CONFIG, JSON.stringify(cfg, null, 1));
   const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };

@@ -9,7 +9,7 @@ function row(list, id, label) {
   li.innerHTML = `<i class="st-tag">${WORD.wait}</i><div><b>${esc(label)}</b><span></span></div>`; list.append(li); return li;
 }
 function set(li, state, detail) { li.className = "st-" + state; li.querySelector(".st-tag").textContent = WORD[state]; li.querySelector("span").textContent = detail; report.push(`${WORD[state].toUpperCase()}  ${li.querySelector("b").textContent}: ${detail}`); }
-const mediaWhy = (e) => ({ NotAllowedError: "Permission was refused. Allow it for meet.kayaksa.com in the browser's site settings (or in the system's privacy settings for the Meet app).", NotFoundError: "None was found on this device.", NotReadableError: "It is in use by another app, or the system blocked it. Close other apps that use it and try again.", OverconstrainedError: "The one Meet remembered is no longer connected.", SecurityError: "The browser blocked it for this page." })[e?.name] || `${e?.name || "Error"}: ${e?.message || "unknown"}`;
+const mediaWhy = (e) => ({ NotAllowedError: "Permission was refused. Allow it for " + location.host + " in the browser's site settings (or in the system's privacy settings for the Meet app).", NotFoundError: "None was found on this device.", NotReadableError: "It is in use by another app, or the system blocked it. Close other apps that use it and try again.", OverconstrainedError: "The one Meet remembered is no longer connected.", SecurityError: "The browser blocked it for this page." })[e?.name] || `${e?.name || "Error"}: ${e?.message || "unknown"}`;
 
 async function device() {
   const list = $("#device"); list.innerHTML = "";

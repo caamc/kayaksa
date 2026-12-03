@@ -4,6 +4,7 @@
 // improvement log approved by administrators. No meeting vendor is involved.
 import { Hono } from "hono";
 import { securityHeaders, sameOrigin, str, rateLimit } from "../../../packages/core/src/http";
+import { stagingRibbon, isStaging } from "../../../packages/core/src/site";
 import { shield, auditFull } from "../../../packages/core/src/shield";
 import { verifyMeet, type MeetClaims } from "../../../packages/core/src/meettoken";
 import { decideAccess, accessFacts, accessOf, ACCESS_LABEL, type MeetAccess } from "../../../packages/core/src/meetaccess";
@@ -24,6 +25,8 @@ type C = { Bindings: Env; Variables: { claims: RoomClaims; meeting: any; access:
 const app = new Hono<C>();
 const ROOM_RE = /^[a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3}$/;
 
+// A staging copy says so on every page and keeps out of search engines. On production this does nothing.
+app.use("*", stagingRibbon());
 app.get("/healthz", (c) => c.json({ ok: true, site: "meet" }));
 // Public pages (product, download, sign-in) may be indexed; everything else stays out of search engines.
 const PUBLIC_PAGES = new Set(["/", "/download", "/robots.txt", "/sitemap.xml"]);
@@ -518,6 +521,8 @@ app.get("/download/:os/:file", async (c) => {
 // ---------------------------------------------------------------- accounts and workspace
 // Search engines: only the product page and the download page are public; everything else is the app.
 const indexNowKey = async (host: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("indexnow:" + host)))].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
+app.use("/robots.txt", async (c, next) => (isStaging(c.env) ? c.text("User-agent: *\nDisallow: /\n") : next()));
+app.use("/sitemap.xml", async (c, next) => (isStaging(c.env) ? c.text("Not found", 404) : next()));
 app.get("/robots.txt", (c) => c.text(`User-agent: *\nAllow: /$\nAllow: /download\nAllow: /assets/\nAllow: /_shared/\nDisallow: /\n\nSitemap: https://meet.kayaksa.com/sitemap.xml\n`, 200, { "Cache-Control": "public, max-age=3600" }));
 app.get("/sitemap.xml", (c) => c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>https://meet.kayaksa.com/</loc><lastmod>2026-11-12</lastmod>${["reveal", "meeting", "notes", "workspace", "languages", "plan"].map((k) => `<video:video><video:thumbnail_loc>https://meet.kayaksa.com/assets/video/${k}-poster.jpg</video:thumbnail_loc><video:title>Meet by Kayak: ${k === "reveal" ? "brand film" : k}</video:title><video:description>Meet by Kayak product film (${k}).</video:description><video:content_loc>https://meet.kayaksa.com/assets/video/${k}.mp4</video:content_loc></video:video>`).join("")}</url><url><loc>https://meet.kayaksa.com/download</loc><lastmod>2026-11-12</lastmod></url></urlset>`, 200, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" }));
 app.get("/:file{[0-9a-f]+\\.txt}", async (c) => (c.req.param("file") === `${await indexNowKey(new URL(c.req.url).hostname)}.txt` ? c.text(await indexNowKey(new URL(c.req.url).hostname)) : c.notFound()));

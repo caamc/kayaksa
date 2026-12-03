@@ -13,6 +13,7 @@ import { readJson, str, email as cleanEmail, rateLimit, clientIp } from "../../.
 import { newTotpSecret, verifyTotp, totpUri } from "../../../packages/core/src/totp";
 import { verifyMeet } from "../../../packages/core/src/meettoken";
 import { auditFull, securityEvent } from "../../../packages/core/src/shield";
+import { meetUrl, internalUrl } from "../../../packages/core/src/site";
 import type { Env } from "./env";
 
 export const NOTICE_VERSION = "KMEET-PN-2026-11";
@@ -51,6 +52,14 @@ export const employeeOnly = async (c: any, next: () => Promise<void>) => (c.get(
 export const auth = new Hono<{ Bindings: Env; Variables: { member: Member | null } }>();
 
 // ------------------------------------------------------------------ employees: SSO from Kayak Internal
+// The way out: "Continue with Kayak Internal" on the sign-in page. The staff portal's address is decided
+// here, on the server, so a staging copy sends people to its own staff portal and never to the live one.
+auth.get("/auth/sso/start", (c) => {
+  const next = c.req.query("next");
+  c.header("Cache-Control", "no-store");
+  return c.redirect(`${internalUrl(c.env, c.req.url)}/sso/meet${next && /^\/[a-z0-9#/_-]*$/i.test(next) && !next.startsWith("//") ? `?next=${encodeURIComponent(next)}` : ""}`, 302);
+});
+// The way back: the staff portal's one-time ticket is exchanged for a Meet session.
 auth.get("/auth/sso", async (c) => {
   const cl: any = await verifyMeet(c.env.MEET_SIGNING_KEY, c.req.query("t"));
   if (!cl || cl.r !== "sso" || !cl.j || !cl.e || cl.x - Date.now() > 120_000) {
@@ -138,7 +147,7 @@ export async function issueInvite(env: Env, by: Member, input: { email: string; 
     // Active client: no new link needed unless the caller explicitly resets their authenticator.
     return { member: m, link: "", created: false };
   }
-  return { member: m, link: `https://meet.kayaksa.com/join/${token}`, created };
+  return { member: m, link: `${meetUrl(env)}/join/${token}`, created };
 }
 /** Lets an active client set up a new authenticator (lost phone). */
 export async function resetClient(env: Env, id: string) {
@@ -147,7 +156,7 @@ export async function resetClient(env: Env, id: string) {
   await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
   const who = await env.DB.prepare("SELECT email FROM members WHERE id = ?").bind(id).first<{ email: string }>();
   if (who?.email) await clearWrongCodes(env.DB, who.email);
-  return `https://meet.kayaksa.com/join/${token}`;
+  return `${meetUrl(env)}/join/${token}`;
 }
 
 // A six-digit code can be guessed, given enough tries. Ten wrong codes for one email in a day pause

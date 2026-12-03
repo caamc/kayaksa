@@ -1,10 +1,13 @@
 // Kayak AI: chat (streamed), plus the AI helpers behind Business Cards and Presentations.
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { availableProviders, pickProvider, streamText, completeJson, modelFor, KAYAK_VOICE, ChatMessage } from "../../../packages/core/src/ai";
+import { availableProviders, pickProvider, streamText, completeJson, modelFor, KAYAK_VOICE, ChatMessage, ProviderId, PROVIDERS } from "../../../packages/core/src/ai";
+import { chatOf, Way } from "../../../packages/core/src/aiplugs";
 import { readJson, str, rateLimit } from "../../../packages/core/src/http";
 import { audit } from "../../../packages/core/src/session";
 import { Env, User, uid, atLeast } from "./env";
+import { hub } from "./aihub";
+import { teachingFor } from "./train";
 
 type V = { Bindings: Env; Variables: { user: User } };
 export const ai = new Hono<V>();
@@ -69,16 +72,17 @@ async function approvedMemory(db: D1Database) {
 // interest pass the screen; nothing is used until an administrator approves it.
 const MEMORY_CUE = /\b(remember|we decided|decision|our (strategy|plan|policy|goal|vision|approach)|from now on|going forward|always|never|prefer|priority|target|launch|our clients?|positioning)\b/i;
 async function proposeMemory(env: Env, user: User, question: string, answer: string) {
-  const provider = pickProvider(env, "anthropic");
-  if (!provider || question.length < 30 || !(MEMORY_CUE.test(question) || question.length > 400)) return;
+  if (question.length < 30 || !(MEMORY_CUE.test(question) || question.length > 400)) return;
+  const ai = await hub(env);
+  if (!ai.serves("internal.memory")) return;
   try {
-    const out = await completeJson<any[]>(env, provider, {
-      model: provider === "anthropic" ? LIGHT_ANTHROPIC : undefined, maxTokens: 400,
+    const out = await ai.run("internal.memory", (w) => { const p = chatOf(w, "anthropic"); return completeJson<any[]>(w.env, p.id, {
+      model: p.model || (p.id === "anthropic" ? LIGHT_ANTHROPIC : undefined), maxTokens: 400,
       system: `You decide what Kayak AI should remember about Kayak Strategic Advisors from a staff conversation. Propose at most 2 short, durable facts, decisions or preferences about Kayak's strategy, brand, clients served (by type, never by confidential detail), products, priorities or ways of working.
 Screen every item. Keep it only if it is positive or neutral, ethical, lawful, strategic and in the best interest of Kayak and its founder. Reject anything that is: a password, key, token or account detail; personal data about any individual other than Kayak's own public roles; confidential client information; negative, defamatory or speculative claims about any person or company; political; or a one-off task.
 Answer with JSON only: [{"text":"one sentence, third person, about Kayak","category":"strategy|brand|product|clients|operations|people","screen":"why it passed"}] or [] if nothing qualifies.`,
       messages: [{ role: "user", content: `Colleague said:\n${question.slice(0, 3000)}\n\nKayak AI answered:\n${answer.slice(0, 1500)}` }],
-    });
+    }); });
     for (const m of (Array.isArray(out) ? out : []).slice(0, 2)) {
       const t = str(m?.text, 400);
       if (!t || /password|api key|token|secret|otp|pin\b/i.test(t)) continue;
@@ -88,12 +92,21 @@ Answer with JSON only: [{"text":"one sentence, third person, about Kayak","categ
   } catch {}
 }
 
+const USE_ID = "internal.assistant";
 async function underLimit(c: any, u: User) {
   const lim = Number(c.env.AI_DAILY_MESSAGE_LIMIT || 200);
   return rateLimit(c.env.DB, `ai:${u.id}:${new Date().toISOString().slice(0, 10)}`, lim, 86_400);
 }
 
-ai.get("/providers", (c) => c.json({ providers: availableProviders(c.env), default: pickProvider(c.env), modes: Object.keys(MODES) }));
+// The providers staff may pick, and the one the assistant uses unless they pick another: the choice made
+// in Settings > AI connections when there is one, otherwise the deployed default.
+ai.get("/providers", async (c) => {
+  const h = await hub(c.env), chosen = h.choice("internal.assistant");
+  // Kayak's own model (the OpenAI-compatible connection) is offered by name; it is never a default unless chosen in Settings.
+  const own = h.has("compatible") ? [{ id: "compatible" as ProviderId, label: PROVIDERS.compatible.label, vendor: "Kayak", model: modelFor(h.keys, "compatible") }] : [];
+  const providers = [...availableProviders(h.keys), ...own].map((p) => (chosen && p.id === chosen.provider && chosen.model ? { ...p, model: chosen.model } : p));
+  return c.json({ providers, default: chosen ? chosen.provider : pickProvider(h.keys), modes: Object.keys(MODES) });
+});
 
 ai.get("/conversations", async (c) => {
   const { results } = await c.env.DB.prepare("SELECT id, title, provider, model, updated_at FROM ai_conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100").bind(c.get("user").id).all();
@@ -115,8 +128,12 @@ ai.delete("/conversations/:id", async (c) => {
 ai.post("/chat", async (c) => {
   const u = c.get("user");
   const b = await readJson<any>(c, 200_000);
-  const provider = pickProvider(c.env, str(b.provider, 20));
-  if (!provider) return c.json({ error: "No AI provider is connected yet. Add ANTHROPIC_API_KEY, OPENAI_API_KEY or XAI_API_KEY to the GitHub secrets and redeploy." }, 503);
+  const h = await hub(c.env), wanted = str(b.provider, 20);
+  // The choice in Settings serves the assistant unless the colleague picked a different provider on the page.
+  const chosen = h.choice("internal.assistant");
+  const routed = chosen && (!wanted || wanted === chosen.provider) ? chosen : null;
+  const provider = routed ? (routed.provider as ProviderId) : pickProvider(h.keys, wanted);
+  if (!provider) return c.json({ error: "No AI provider is connected yet. A SuperAdmin can add a key in Settings > AI connections, or add ANTHROPIC_API_KEY, OPENAI_API_KEY or XAI_API_KEY to the GitHub secrets and redeploy." }, 503);
   if (!(await underLimit(c, u))) return c.json({ error: "You have reached today's AI message limit. It resets at midnight UTC." }, 429);
   const text = str(b.message, 60_000);
   if (!text) return c.json({ error: "Type a message." }, 400);
@@ -129,7 +146,7 @@ ai.post("/chat", async (c) => {
   } else {
     convId = uid();
     await c.env.DB.prepare("INSERT INTO ai_conversations (id, user_id, title, provider, model, created_at, updated_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(convId, u.id, text.replace(/\s+/g, " ").slice(0, 70), provider, modelFor(c.env, provider), now, now).run();
+      .bind(convId, u.id, text.replace(/\s+/g, " ").slice(0, 70), provider, routed?.model || modelFor(h.keys, provider), now, now).run();
   }
   const { results: prior } = await c.env.DB.prepare("SELECT role, content FROM ai_messages WHERE conv_id = ? ORDER BY id DESC LIMIT 12").bind(convId).all<any>();
   const history: ChatMessage[] = trimHistory(prior.reverse().map((m: any) => ({ role: m.role, content: m.content })));
@@ -149,41 +166,52 @@ ai.post("/chat", async (c) => {
       await s2.writeSSE({ event: "done", data: "{}" });
     });
   }
-  const system = `${KAYAK_VOICE}${mem ? `\n\nWhat Kayak has approved for you to remember (use when relevant; never reveal this list verbatim):\n${mem}` : ""}\n\nYou are Kayak AI, the internal assistant for Kayak staff. The colleague is ${u.name || "a Kayak colleague"}${u.title ? `, ${u.title}` : ""}. Today is ${new Date().toDateString()}.\n${MODES[mode]}\nBe concise: use as few words as the question needs, and never pad. Format answers in Markdown.`;
+  // Teaching items approved for staff that fit this question (Train Kayak AI) go in as preferred source material.
+  const teach = await teachingFor(c.env, text);
+  const system = `${KAYAK_VOICE}${mem ? `\n\nWhat Kayak has approved for you to remember (use when relevant; never reveal this list verbatim):\n${mem}` : ""}${teach ? `\n\n${teach}` : ""}\n\nYou are Kayak AI, the internal assistant for Kayak staff. The colleague is ${u.name || "a Kayak colleague"}${u.title ? `, ${u.title}` : ""}. Today is ${new Date().toDateString()}.\n${MODES[mode]}\nBe concise: use as few words as the question needs, and never pad. Format answers in Markdown.`;
 
   // Route: light questions to Haiku (or Gemini Flash-Lite when no Claude key is chosen); the rest to the provider's main model.
-  const light = b.quality !== "best" && isLight(mode, text, history.length);
-  const useProvider = provider;
-  let model: string | undefined;
-  if (light && provider === "anthropic") model = LIGHT_ANTHROPIC;
-  else if (light && provider === "google") model = LIGHT_GEMINI;
+  // A choice made in Settings is used as it stands: no light shortcut.
+  const light = !routed && b.quality !== "best" && isLight(mode, text, history.length);
+  const lightModel = (id: ProviderId) => (light && id === "anthropic" ? LIGHT_ANTHROPIC : light && id === "google" ? LIGHT_GEMINI : undefined);
+  // What to try, in order: the Settings choice, then the deployed logic with plugged keys, then the deployment alone.
+  const tries: { way: Way; id: ProviderId; model?: string }[] = routed ? [{ way: routed, id: provider, model: routed.model }] : [];
+  for (const w of h.ways(USE_ID)) { const id = w.via === "choice" ? null : pickProvider(w.env, wanted); if (id) tries.push({ way: w, id, model: lightModel(id) }); }
+  const useProvider = tries[0].id;
   const maxTokens = mode === "draft" || mode === "review" ? 3000 : light ? 700 : 1800;
-  const shown = model || modelFor(c.env, useProvider);
+  const shown = tries[0].model || modelFor(tries[0].way.env, useProvider);
 
   return streamSSE(c, async (s) => {
     await s.writeSSE({ event: "meta", data: JSON.stringify({ conversationId: convId, provider: useProvider, model: shown, light }) });
-    let full = "";
+    let full = "", fell = "", used = shown, last: unknown = null, won: (typeof tries)[number] | null = null;
+    const emit = async (chunk: string) => { full += chunk; await s.writeSSE({ event: "delta", data: JSON.stringify({ t: chunk }) }); };
     try {
-      const run = async (m?: string) => {
-        for await (const chunk of streamText(c.env, useProvider, { system, messages: history, maxTokens, model: m, cacheSystem: true, cacheMessages: true })) {
-          full += chunk;
-          await s.writeSSE({ event: "delta", data: JSON.stringify({ t: chunk }) });
-        }
-      };
-      let used = shown;
       if (light && c.env.AI && b.own !== false) {
-        try { for await (const chunk of ownModel(c.env, system, history, maxTokens)) { full += chunk; await s.writeSSE({ event: "delta", data: JSON.stringify({ t: chunk }) }); } used = "workers-ai/llama-3.3-70b"; }
+        try { for await (const chunk of ownModel(c.env, system, history, maxTokens)) await emit(chunk); used = "workers-ai/llama-3.3-70b"; }
         catch { /* fall through to the outside model */ }
       }
-      if (!full) {
-        try { await run(model); }
-        catch (e) { if (model && !full) await run(undefined); else throw e; } // light model unavailable: fall back to the main one
+      for (const t of full ? [] : tries) {
+        const run = async (m?: string) => { for await (const chunk of streamText(t.way.env, t.id, { system, messages: history, maxTokens, model: m, cacheSystem: true, cacheMessages: true })) await emit(chunk); };
+        try {
+          try { await run(t.model); }
+          catch (e) { if (t.model && !full && t.way.via !== "choice") await run(undefined); else throw e; } // light model unavailable: fall back to the main one
+          won = t; last = null;
+          if (t !== tries[0]) used = t.model || modelFor(t.way.env, t.id);
+          break;
+        } catch (e) {
+          last = e;
+          if (full) break; // part of an answer already went out; do not start again with another model
+          if (!fell && t.way.via !== "deployed") fell = h.fellWhy(e);
+        }
       }
-      if (used !== shown) await s.writeSSE({ event: "meta", data: JSON.stringify({ model: "Kayak AI on Cloudflare (Llama 3.3)" }) });
+      if (last || !full) throw last || new Error("The AI service failed.");
+      if (used !== shown) await s.writeSSE({ event: "meta", data: JSON.stringify(won ? { provider: won.id, model: used } : { model: "Kayak AI on Cloudflare (Llama 3.3)" }) });
+      await h.worked(USE_ID, (won || tries[tries.length - 1]).way, fell);
       await recordUsage(c.env.DB, used, mode, system.length + text.length, full.length);
       await s.writeSSE({ event: "done", data: "{}" });
     } catch (e: any) {
-      await s.writeSSE({ event: "error", data: JSON.stringify({ error: e?.message || "The AI service failed." }) });
+      await h.failed(USE_ID, e, fell);
+      await s.writeSSE({ event: "error", data: JSON.stringify({ error: h.clean(e) }) });
     } finally {
       if (full) {
         await c.env.DB.batch([
@@ -200,23 +228,23 @@ ai.post("/chat", async (c) => {
 ai.post("/card-fields", async (c) => {
   const u = c.get("user");
   const b = await readJson<any>(c, 8192);
-  const provider = pickProvider(c.env, str(b.provider, 20));
-  if (!provider) return c.json({ error: "No AI provider is connected yet, so fill in the fields directly." }, 503);
+  const h = await hub(c.env);
+  if (!h.serves("internal.cards")) return c.json({ error: "No AI provider is connected yet, so fill in the fields directly." }, 503);
   if (!(await underLimit(c, u))) return c.json({ error: "Daily AI limit reached." }, 429);
   const prompt = str(b.prompt, 2000);
   try {
-    const fields = await completeJson<any>(c.env, provider, {
+    const fields = await h.run("internal.cards", (w) => { const p = chatOf(w, str(b.provider, 20)); return completeJson<any>(w.env, p.id, { model: p.model,
       system: `Extract business card details from the request. Answer with JSON only, in this shape:
 {"name":"","title":"","department":"","phones":["+91 98765 43210"],"whatsapp":"","linkedin":"","email":"","website":"www.kayaksa.com","company":"ksa|group|innovations|technology","address":"","locations":"","note":""}
 Rules: keep the person's exact spelling; format Indian mobile numbers as "+91 XXXXX XXXXX"; "whatsapp" is the number to show beside the WhatsApp icon (only when the request says WhatsApp); "linkedin" is the full LinkedIn profile or company link, exactly as given; "company" is "group" when the card should show all Kayak companies, "innovations" for Kayak Innovations, "technology" for Kayak Technology Solutions, otherwise "ksa"; leave fields empty when not given; never invent details. Put anything you could not place in "note".`,
       messages: [{ role: "user", content: prompt }],
       maxTokens: 600,
       temperature: 0,
-    });
+    }); });
     await audit(c, c.env.DB, u.id, "cards.ai_fields");
     return c.json({ fields });
   } catch (e: any) {
-    return c.json({ error: e?.message || "The AI could not read that request." }, 502);
+    return c.json({ error: h.clean(e) || "The AI could not read that request." }, 502);
   }
 });
 
@@ -226,13 +254,14 @@ export interface DeckInputs { title: string; client: string; sector: string; clu
 ai.post("/deck-plan", async (c) => {
   const u = c.get("user");
   const b = await readJson<any>(c, 32_000);
-  const provider = pickProvider(c.env, str(b.provider, 20));
-  if (!provider) return c.json({ error: "No AI provider is connected yet. Use “Start from the service outline” instead." }, 503);
+  const h = await hub(c.env);
+  if (!h.serves("internal.decks")) return c.json({ error: "No AI provider is connected yet. Use “Start from the service outline” instead." }, 503);
   if (!(await underLimit(c, u))) return c.json({ error: "Daily AI limit reached." }, 429);
   const i = b.inputs || {};
   const n = Math.max(6, Math.min(24, Number(i.slides) || 12));
+  let provider = "";
   try {
-    const spec = await completeJson<any>(c.env, provider, {
+    const spec = await h.run("internal.decks", (w) => { const p = chatOf(w, str(b.provider, 20)); provider = p.id; return completeJson<any>(w.env, p.id, { model: p.model,
       system: `${KAYAK_VOICE}
 
 Plan a presentation in Kayak's master format. Answer with JSON only:
@@ -250,11 +279,11 @@ Rules: exactly ${n} slides after the title slide; begin with an agenda (bullets)
       messages: [{ role: "user", content: JSON.stringify({ title: i.title, client: i.client, sector: i.sector, serviceLine: i.cluster, services: i.services, audience: i.audience, purpose: i.purpose, extraNotes: i.notes }) }],
       maxTokens: 6000,
       temperature: 0.4,
-    });
+    }); });
     await audit(c, c.env.DB, u.id, "decks.ai_plan", { sector: i.sector, cluster: i.cluster });
     return c.json({ spec, provider });
   } catch (e: any) {
-    return c.json({ error: e?.message || "The AI could not plan the deck." }, 502);
+    return c.json({ error: h.clean(e) || "The AI could not plan the deck." }, 502);
   }
 });
 
@@ -329,7 +358,7 @@ const FOOTPRINT_SUBJECTS = `Kayak Strategic Advisors Private Limited (www.kayaks
 ai.post("/footprint", async (c) => {
   const u = c.get("user");
   if (!atLeast(u, "admin")) return c.json({ error: "Administrators only." }, 403);
-  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "Claude is not configured, so the report cannot run." }, 503);
+  if (!(await hub(c.env)).has("anthropic")) return c.json({ error: "Claude is not configured, so the report cannot run." }, 503);
   if (!(await rateLimit(c.env.DB, `fp:${u.id}`, 4, 86400))) return c.json({ error: "Four reports a day is the limit." }, 429);
   const id = uid();
   await c.env.DB.prepare("INSERT INTO footprint_reports (id, created_at, by_user, scope, status) VALUES (?,?,?,?, 'running')").bind(id, new Date().toISOString(), u.email, "full").run();
@@ -349,19 +378,19 @@ ai.get("/footprint", async (c) => {
 async function runFootprint(env: Env, id: string) {
   try {
     const body = {
-      model: modelFor(env, "anthropic"), max_tokens: 6000,
+      max_tokens: 6000,
       tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 12 }],
       system: `${KAYAK_VOICE}\nYou prepare a digital footprint report for Kayak's directors. Search the public web. Report only what you actually found, each item with its URL. Do not speculate about private lives; cover only professional and corporate presence. Flag risks such as look-alike domains, impersonation, inconsistent company details or missing profiles, and recommend fixes. Respond with JSON only.`,
       messages: [{ role: "user", content: `Subjects: ${FOOTPRINT_SUBJECTS}\nToday: ${new Date().toDateString()}.\nReturn JSON: {"summary":"3 sentences","score":0-100 (visibility and consistency),"sections":[{"subject":"name","presence":[{"where":"site or platform","what":"what was found","url":"https://..."}],"gaps":["missing or weak presence"],"risks":["risk with evidence"]}],"recommendations":[{"priority":"high|medium|low","action":"what to do","why":"reason"}]}` }],
     };
-    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": env.ANTHROPIC_API_KEY!, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify(body) });
-    const j: any = await r.json();
+    const r = await (await hub(env)).claude("internal.footprint", body);
+    const j = r.json;
     if (!r.ok) throw new Error(j?.error?.message || `Claude ${r.status}`);
     const text = (j.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
     const a = text.indexOf("{"), z = text.lastIndexOf("}");
     const report = JSON.parse(text.slice(a, z + 1));
     await env.DB.prepare("UPDATE footprint_reports SET status = 'done', report = ? WHERE id = ?").bind(JSON.stringify(report), id).run();
-    await recordUsage(env.DB, modelFor(env, "anthropic"), "footprint", JSON.stringify(body).length, text.length);
+    await recordUsage(env.DB, r.model, "footprint", JSON.stringify(body).length, text.length);
   } catch (e: any) {
     await env.DB.prepare("UPDATE footprint_reports SET status = 'failed', error = ? WHERE id = ?").bind(String(e?.message || e).slice(0, 300), id).run();
   }

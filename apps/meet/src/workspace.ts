@@ -13,6 +13,7 @@ import { seal, unseal, randomToken, sha256hex } from "../../../packages/core/src
 import { signMeet, newRoomId } from "../../../packages/core/src/meettoken";
 import { decideAccess, accessFacts, accessOf, defaultAccess, isAccess, hostOf, isParty, mayJoin as allowed, ACCESS_LABEL, type Decision, type MeetAccess } from "../../../packages/core/src/meetaccess";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
+import { meetUrl } from "../../../packages/core/src/site";
 import { auditFull } from "../../../packages/core/src/shield";
 import { needMember, employeeOnly, issueInvite, resetClient, now, type Member } from "./auth";
 import type { Env } from "./env";
@@ -493,7 +494,6 @@ ws.delete("/tasks/:id", async (c) => {
 });
 
 // ------------------------------------------------------------------ meetings
-const MEET = "https://meet.kayaksa.com";
 // Invited by email: an exact match inside the stored list (never a pattern, so "a_b@" cannot match "axb@").
 const INVITED = "EXISTS (SELECT 1 FROM json_each(COALESCE(m.invitees, '[]')) WHERE value = ?)";
 ws.get("/meetings", async (c) => {
@@ -549,10 +549,10 @@ ws.get("/meetings/:id", async (c) => {
   let guestLink: string | null = null;
   if (host && c.env.MEET_SIGNING_KEY && access !== "confidential") {
     const until = Math.max(Date.now(), mt.starts_at ? Date.parse(mt.starts_at) : 0) + 14 * 86_400_000;
-    guestLink = `${MEET}/${mt.id}?t=${await signMeet(c.env.MEET_SIGNING_KEY, { r: mt.id, role: "guest", x: until })}`;
+    guestLink = `${meetUrl(c.env)}/${mt.id}?t=${await signMeet(c.env.MEET_SIGNING_KEY, { r: mt.id, role: "guest", x: until })}`;
   }
   // Who else was invited is for the host and the people invited, not for someone an open or organisation meeting merely lets in.
-  return c.json({ meeting: { ...mt, access, invitees: isParty(d) ? JSON.parse(mt.invitees || "[]") : [] }, host, minutes, guestLink, accessLabel: ACCESS_LABEL[access], url: `${MEET}/${mt.id}` });
+  return c.json({ meeting: { ...mt, access, invitees: isParty(d) ? JSON.parse(mt.invitees || "[]") : [] }, host, minutes, guestLink, accessLabel: ACCESS_LABEL[access], url: `${meetUrl(c.env)}/${mt.id}` });
 });
 // The host changes who is invited by email. Allowed before and during the meeting, so "ask the host to
 // invite you" is something the host can act on. Removing someone also stops a personal link sent to them.
@@ -627,7 +627,7 @@ ws.get("/meetings/:id/ics", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
   if (!mt || !mt.starts_at || !(await mayOpen(c, mt))) return c.text("Not found", 404);
-  const ics = meetingIcs(mt, MEET, now());
+  const ics = meetingIcs(mt, meetUrl(c.env), now());
   return new Response(ics, { headers: { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": `attachment; filename="meeting-${mt.id}.ics"` } });
 });
 
