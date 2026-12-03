@@ -130,7 +130,7 @@ console.log("Meet Calls and the Meetings list");
   ok(/Board review, Q3/.test(told) && /moved|changed|renamed/i.test(told), "the conversation is told about the change");
   // in the page: the menu on a meeting offers the change
   await A.goto(`${BASE}/app#meetings`); await A.reload(); await A.waitForSelector(`[data-mm="${sch}"]`);
-  await A.click(`[data-mm="${sch}"]`); await A.locator(".menu button", { hasText: "Change the time or title" }).click();
+  await A.click(`[data-mm="${sch}"]`); await A.locator(".menu button", { hasText: "Change the time, title or who can join" }).click();
   await A.fill("#et", "Board review, Q3 (final)"); await shot(A, "qc-change-meeting"); await A.locator("dialog[open] button", { hasText: "Save changes" }).click();
   ok(await A.waitForSelector("text=Board review, Q3 (final)", { timeout: 8000 }).then(() => true).catch(() => false), "the host can change a meeting from its menu on the Meetings screen");
   // cancelling
