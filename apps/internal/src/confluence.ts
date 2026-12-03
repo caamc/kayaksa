@@ -8,8 +8,9 @@ import { Hono } from "hono";
 import { audit } from "../../../packages/core/src/session";
 import { readJson, str } from "../../../packages/core/src/http";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
-import { modelFor } from "../../../packages/core/src/ai";
+import { siteOrigin, PRODUCTION } from "../../../packages/core/src/site";
 import { Env, User, atLeast, superadmins } from "./env";
+import { hub } from "./aihub";
 
 // The KSA icon library (Brand Manual, 48 icons); "The month in numbers" uses the subject icons.
 const ICONS = ["strategy", "transactions", "risk", "investigations", "brand-protection", "intellectual-property", "technology", "data", "human-resources", "compliance", "tax", "finance", "due-diligence", "governance", "regulatory", "cybersecurity", "esg", "analytics", "growth", "target", "navigation", "partnership", "network", "globe", "report", "contract", "calendar", "timeline", "mail", "mobile", "location", "website", "chat", "user", "presentation", "briefcase"];
@@ -74,20 +75,16 @@ Respond with JSON only, no prose before or after.`;
 
 // ---------------------------------------------------------------- Claude with web search
 async function claude(env: Env, system: string, prompt: string, opts: { search?: number; maxTokens?: number } = {}): Promise<any> {
-  if (!env.ANTHROPIC_API_KEY) throw new Error("Claude is not configured (ANTHROPIC_API_KEY).");
+  const ai = await hub(env);
+  if (!ai.has("anthropic")) throw new Error("Claude is not configured (ANTHROPIC_API_KEY).");
   const body: any = {
-    model: modelFor(env, "anthropic"),
     max_tokens: opts.maxTokens || 4000,
     system,
     messages: [{ role: "user", content: prompt }],
   };
   if (opts.search) body.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: opts.search }];
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const j: any = await r.json().catch(() => ({}));
+  const r = await ai.claude("internal.confluence", body);
+  const j = r.json;
   if (!r.ok) throw new Error(`Claude: ${j?.error?.message || r.status}`);
   const text = (j.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
   const a = text.indexOf("{"), b = text.lastIndexOf("}");
@@ -244,7 +241,7 @@ async function createDraft(env: Env, id: string, by: string | null) {
 
 /** Daily schedule: start the due issue after the 25th, and keep drafting until done. Never releases. */
 export async function scheduledConfluence(env: Env) {
-  if (!env.WWW_DB || !env.ANTHROPIC_API_KEY) return;
+  if (!env.WWW_DB || !(await hub(env)).has("anthropic")) return;
   const id = dueIssue();
   const row = await env.WWW_DB.prepare("SELECT status FROM editions WHERE id = ?").bind(id).first<any>().catch(() => null);
   const builtIn = id === "2026-11";
@@ -253,7 +250,7 @@ export async function scheduledConfluence(env: Env) {
   const r = await advance(env, id, 9 * 60_000);
   if (r.status === "draft" && mailEnabled(env)) {
     const fresh = await env.WWW_DB.prepare("SELECT preview_token FROM editions WHERE id = ?").bind(id).first<any>();
-    for (const to of superadmins(env)) await sendMail(env, to, `Confluence ${periodOf(id).month} is drafted and waiting for review`, mailHtml({ site: "CONFLUENCE", title: `Confluence, ${periodOf(id).month}`, intro: `The draft covering ${periodOf(id).period} is ready. Nothing has been published. Review it, edit anything you wish, and release it only when you are satisfied.`, action: { label: "Review the draft", url: "https://internal.kayaksa.com/app#/confluence/" + id }, outro: `Preview: ${WWW}/confluence/${id}?preview=${fresh?.preview_token}` }));
+    for (const to of superadmins(env)) await sendMail(env, to, `Confluence ${periodOf(id).month} is drafted and waiting for review`, mailHtml({ site: "CONFLUENCE", title: `Confluence, ${periodOf(id).month}`, intro: `The draft covering ${periodOf(id).period} is ready. Nothing has been published. Review it, edit anything you wish, and release it only when you are satisfied.`, action: { label: "Review the draft", url: `${siteOrigin(env.SITE_URL, PRODUCTION.internal)}/app#/confluence/${id}` }, outro: `Preview: ${WWW}/confluence/${id}?preview=${fresh?.preview_token}` }));
   }
 }
 
@@ -271,7 +268,7 @@ confluence.get("/", async (c) => {
   if (due === "2026-11" || results.some((r: any) => r.id === due)) due = inc(due);
   const p = periodOf(due);
   const early = new Date().toISOString().slice(0, 10) <= p.toIso;
-  return c.json({ early, editions: [{ id: "2026-11", status: "released", spotlight_tool: "NexaPair UAE", builtIn: true, released_at: "2026-11-11" }, ...results.filter((r: any) => r.id !== "2026-11")], due, duePeriod: periodOf(due), rotation: ROTATION.map((r) => r.tool), canRelease: isSuper(c), ai: !!c.env.ANTHROPIC_API_KEY });
+  return c.json({ early, editions: [{ id: "2026-11", status: "released", spotlight_tool: "NexaPair UAE", builtIn: true, released_at: "2026-11-11" }, ...results.filter((r: any) => r.id !== "2026-11")], due, duePeriod: periodOf(due), rotation: ROTATION.map((r) => r.tool), canRelease: isSuper(c), ai: (await hub(c.env)).has("anthropic") });
 });
 
 confluence.post("/", async (c) => {
@@ -293,7 +290,7 @@ confluence.get("/:id", async (c) => {
 });
 
 confluence.post("/:id/step", async (c) => {
-  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "Claude is not configured." }, 503);
+  if (!(await hub(c.env)).has("anthropic")) return c.json({ error: "Claude is not configured." }, 503);
   const r = await advance(c.env, c.req.param("id"), 0);
   return c.json(r);
 });
@@ -322,7 +319,7 @@ confluence.post("/:id/submit", async (c) => {
   if (!row || row.status !== "draft") return c.json({ error: "Only a finished draft can be sent for approval." }, 400);
   const problems = check(JSON.parse(row.data));
   await db(c).prepare("UPDATE editions SET status = 'submitted', submitted_by = ?, submitted_at = ?, history = ?, updated_at = ? WHERE id = ?").bind(c.get("user").email, new Date().toISOString(), hist(row, c.get("user").email, "sent for approval", problems.join("; ")), new Date().toISOString(), row.id).run();
-  if (mailEnabled(c.env)) for (const to of superadmins(c.env)) await sendMail(c.env, to, `Approval needed: Confluence ${periodOf(row.id).month}`, mailHtml({ site: "CONFLUENCE", title: "Confluence is waiting for your approval", intro: `${c.get("user").name || c.get("user").email} has sent Confluence, ${periodOf(row.id).month}, for your approval. It will not be published until you release it.${problems.length ? `<br><br>Open checks: ${problems.join("; ")}` : ""}`, action: { label: "Review and release", url: "https://internal.kayaksa.com/app#/confluence/" + row.id } }));
+  if (mailEnabled(c.env)) for (const to of superadmins(c.env)) await sendMail(c.env, to, `Approval needed: Confluence ${periodOf(row.id).month}`, mailHtml({ site: "CONFLUENCE", title: "Confluence is waiting for your approval", intro: `${c.get("user").name || c.get("user").email} has sent Confluence, ${periodOf(row.id).month}, for your approval. It will not be published until you release it.${problems.length ? `<br><br>Open checks: ${problems.join("; ")}` : ""}`, action: { label: "Review and release", url: `${siteOrigin(c.env.SITE_URL, PRODUCTION.internal)}/app#/confluence/${row.id}` } }));
   await audit(c, c.env.DB, c.get("user").id, "confluence.submitted", { id: row.id });
   return c.json({ ok: true });
 });

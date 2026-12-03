@@ -21,4 +21,10 @@ export interface Env {
   MS_TENANT?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  // Set only on a staging copy (wrangler.staging.jsonc); production runs on the defaults. See packages/core/src/site.ts.
+  ENVIRONMENT?: string; // "staging": ribbon on every page, nothing indexed, no email without MAIL_ONLY_TO
+  MEET_URL?: string; // this site's own address, for the links it writes
+  INTERNAL_URL?: string; // the staff portal that signs Kayak staff in
+  MAIL_ONLY_TO?: string; // the only addresses and @domains email may go to (packages/core/src/mail.ts)
+  USAGE_SHARE_PERCENT?: string; // this copy's share of the monthly Realtime limits (src/usage.ts)
 }

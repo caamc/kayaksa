@@ -387,7 +387,7 @@ export function install(K) {
     try { meetings = (await api("/meetings")).meetings || []; } catch {}
     const live = meetings.filter((m) => m.status !== "cancelled").slice(0, 30);
     dialog(`<form><h3>${ic("cast")} Cast to a screen</h3>
-      <ol class="steps"><li>On the TV, projector PC or meeting-room screen, open <b>meet.kayaksa.com/cast</b> in a browser.</li><li>Enter the 6-digit code it shows.</li><li>Choose the meeting. The screen joins it to show everyone; it never uses that screen's camera or microphone.</li></ol>
+      <ol class="steps"><li>On the TV, projector PC or meeting-room screen, open <b>${esc(location.host)}/cast</b> in a browser.</li><li>Enter the 6-digit code it shows.</li><li>Choose the meeting. The screen joins it to show everyone; it never uses that screen's camera or microphone.</li></ol>
       <div class="fld"><label for="cc">Code on the screen</label><input id="cc" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="123 456" style="font:700 1.5rem var(--display);letter-spacing:.2em;text-align:center"></div>
       <div class="fld"><label for="cm">Meeting</label><select id="cm">${room ? `<option value="${esc(room)}">This meeting</option>` : ""}${live.map((m) => `<option value="${esc(m.id)}">${esc(m.title)}${m.starts_at ? " · " + new Date(m.starts_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""}</option>`).join("")}</select>
       ${!room && !live.length ? `<small>Start or schedule a meeting first.</small>` : ""}</div>
@@ -555,7 +555,7 @@ export function install(K) {
     async notifications(b) {
       const perm = "Notification" in window ? Notification.permission : "unsupported";
       b.innerHTML = `<h2 class="set-h">Notifications</h2>
-        ${!D && perm !== "granted" ? `<div class="banner">${ic("bell")}<span>${perm === "denied" ? "Notifications are blocked for meet.kayaksa.com in your browser. Allow them in the browser's site settings." : "Allow notifications so you hear about calls and mentions when Meet isn't in front."}</span>${perm === "default" ? `<button class="btn sm p" id="np">Allow</button>` : ""}</div>` : ""}
+        ${!D && perm !== "granted" ? `<div class="banner">${ic("bell")}<span>${perm === "denied" ? "Notifications are blocked for " + esc(location.host) + " in your browser. Allow them in the browser's site settings." : "Allow notifications so you hear about calls and mentions when Meet isn't in front."}</span>${perm === "default" ? `<button class="btn sm p" id="np">Allow</button>` : ""}</div>` : ""}
         ${card("How you're notified", tog("notifyDesktop", "Show pop-up notifications") + tog("notifySound", "Play sounds", "For incoming calls and messages.") + tog("notifyPreview", "Show message text in notifications", "Turn off when you share your screen often."))}
         ${card("What you're notified about", Object.entries({ mention: "@mentions of me or everyone", reply: "Replies in threads I'm part of", dm: "Direct messages", reaction: "Reactions to my messages", added: "Being added to a channel or project", task: "Tasks assigned to me", meeting: "Meeting invitations", call: "Calls", missed: "Missed calls" }).map(([k, l]) => `<label class="tg"><span><b>${l}</b></span><input type="checkbox" role="switch" data-nk="${k}" ${S.xp.notifyKinds[k] !== false ? "checked" : ""}></label>`).join(""), "Everything is always kept in Activity; these choices decide what interrupts you.")}
         ${card("Test", `<button class="btn" id="nt">${ic("bell")} Send a test notification</button>`)}`;
