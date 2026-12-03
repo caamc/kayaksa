@@ -53,7 +53,7 @@ export const EDITION: Edition = {
       facts: [
         { date: "26 Oct", text: "Notification No. 04/2026–Central Tax amended the 2020 notification that sets the scope of e-invoicing. It adds supplies received from an unregistered person where the recipient pays tax on reverse charge, and imports of services." },
         { date: "26 Oct", text: "The notification comes into force on 1 January 2027. It does not change the turnover threshold, which was lowered to ₹5 crore from 1 August 2023." },
-        { date: "17 Nov", text: "The GST Network issued an advisory. As reported, the facility goes live on the invoice portals on 15 December 2026 and may be used voluntarily until 31 December for documents dated 15 December or later." },
+        { date: "17 Nov", text: "The GST Network issued an advisory. As reported, the facility is due to go live on the invoice portals on 15 December 2026 and may then be used voluntarily until 31 December for documents dated 15 December or later." },
         { date: "1 Jan 2027", text: "E-invoicing of these self-invoices becomes mandatory. The recipient raises the self-invoice and obtains the Invoice Reference Number; invoices raised by suppliers are not affected." },
         { date: "Note", text: "The December dates are taken from a published summary of the advisory, not from the advisory itself. Confirm them on the GST portal." },
       ],
