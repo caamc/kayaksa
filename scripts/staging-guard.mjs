@@ -128,15 +128,17 @@ export function resolveConfig(cfg, { subdomain, meetDb, internalDb, ai }) {
 /** Problems with the staging workflow file itself: which secrets it reads and how it can be started. */
 export function checkWorkflow(text) {
   const bad = [];
-  const used = new Set([...text.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]));
+  const used = new Set([...text.matchAll(/(?<![\w/.-])secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]));
   for (const s of used) if (!STAGING_SECRETS.includes(s)) bad.push(`the workflow reads the secret ${s}; it may read only ${STAGING_SECRETS.join(" and ")}`);
   if (/secrets\s*\[|secrets\s*:\s*inherit|toJSON\(\s*secrets/i.test(text)) bad.push("the workflow reads secrets by a route other than secrets.NAME");
   const on = /^on:\s*\n((?:[ \t]+.*\n|\s*\n)+)/m.exec(text)?.[1] || "";
   const triggers = [...on.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]);
   if (triggers.length !== 1 || triggers[0] !== "workflow_dispatch") bad.push(`the workflow must be started by hand only (workflow_dispatch); found: ${triggers.join(", ") || "none"}`);
+  if (!/^ {4}environment: staging$/m.test(text)) bad.push("the job must run in the GitHub environment called staging, so the owner can require approval for it");
+  if (!/^permissions:\n {2}contents: read\n(?! {2})/m.test(text)) bad.push("the workflow's permissions must be contents: read and nothing more");
   for (const m of text.matchAll(/uses:\s*([^\s#]+)/g)) if (!/@[0-9a-f]{40}$/.test(m[1])) bad.push(`the action ${m[1]} is not pinned to a full commit`);
   for (const h of kayakHosts(text.replace(/^\s*#.*$/gm, ""))) if (!stagingHost(h)) bad.push(`the workflow names the production address ${h}`);
-  return bad;
+  return [...new Set(bad)];
 }
 
 // ---------------------------------------------------------------- command line

@@ -9,6 +9,8 @@ tests/e2e/out/
 tests/e2e/out/
 __pycache__/
 apps/*/wrangler.local.jsonc
+apps/*/wrangler.staging.resolved.json
+tests/migration/out/
 desktop/node_modules/
 desktop/dist/
 apps/meet/public/seg/
