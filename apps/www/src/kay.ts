@@ -23,7 +23,7 @@ export function kayKnowledge(d: SiteData): string {
   L.push("\nSIX SERVICE CLUSTERS (page path in brackets):");
   for (const c of d.clusters) {
     L.push(`- ${c.name} [/services/${c.id}]: ${c.intro || c.line || ""}${c.note ? ` IMPORTANT: ${c.note} If asked for legal advice or an opinion, say Kayak can support the work with research, evidence and drafting support, but the advice itself must come from an advocate.` : ""}`);
-    for (const v of (SERVICES as any[]).filter((x: any) => x.cluster === c.id)) L.push(`  - ${v.name} [/services/${c.id}/${v.slug}]: ${v.summary} When to call: ${v.when.join("; ")}.${v.range ? ` It covers: ${v.range.map((r: any) => `${r[0]} (${r[1]})`).join("; ")}. Never promise a turnaround time, a price or that a check is exhaustive; checks rely on lawful public and consented sources.` : ""}`);
+    for (const v of (SERVICES as any[]).filter((x: any) => x.cluster === c.id)) L.push(`  - ${v.name} [/services/${c.id}/${v.slug}]: ${v.summary} When to call: ${v.when.join("; ")}.${v.engagements ? ` Kinds of engagement: ${v.engagements.map((r: any) => `${r[0]} (${r[1]})`).join("; ")}. Describe this service in overall terms: do not list the individual checks or sources, and never promise a turnaround time, a price or that a review is exhaustive. The work relies on lawful public sources and information shared with consent.` : ""}`);
   }
   L.push("\nKAYAK SOLUTIONS (Thought, Designed and Developed in India for the World; built by Kayak Technology Solutions):");
   // A solution with "status": "soon" in site-data.json is not open to new customers yet; Kay must say so and must not offer a demo, a price or a sign-in.

@@ -258,11 +258,11 @@ ${x.note ? `<section class="sec tight"><div class="wrap"><aside class="legal-not
   <div class="sec-head"><div><span class="eyebrow">What we do</span><h2>The work, in detail</h2></div></div>
   <ol class="svc-what">${x.what.map((w, i) => `<li><span class="n">${String(i + 1).padStart(2, "0")}</span><p>${esc(w)}</p></li>`).join("")}</ol>
 </div></section>
-${x.range ? `<section class="sec" id="range" style="--c:${c.color}"><div class="wrap">
-  <div class="sec-head"><div><span class="eyebrow">The full range</span><h2>${x.range.length} services, one standard of evidence</h2><p class="lead">Take one check or combine several. Each is scoped with you before work starts.</p></div></div>
-  <div class="modgrid" style="--n:3">${x.range.map((r) => `<article class="svc-card"><h3>${esc(r[0])}</h3><p>${esc(r[1])}</p>${r[2] ? `<a class="textlink" href="#${esc(r[2][0])}">${esc(r[2][1])} ${arrow}</a>` : ""}</article>`).join("")}</div>
+${x.engagements ? `<section class="sec" id="engagements" style="--c:${c.color}"><div class="wrap">
+  <div class="sec-head"><div><span class="eyebrow">Kinds of engagement</span><h2>How clients use this service</h2><p class="lead">Each engagement is scoped with you before work starts.</p></div></div>
+  <div class="modgrid" style="--n:3">${x.engagements.map((r) => `<article class="svc-card"><h3>${esc(r[0])}</h3><p>${esc(r[1])}</p>${r[2] ? `<a class="textlink" href="#${esc(r[2][0])}">${esc(r[2][1])} ${arrow}</a>` : ""}</article>`).join("")}</div>
 </div></section>` : ""}
-<section class="sec${x.range ? " alt" : ""}"><div class="wrap">
+<section class="sec${x.engagements ? " alt" : ""}"><div class="wrap">
   <div class="sec-head"><div><span class="eyebrow">How we work</span><h2>Four strokes, start to finish</h2><p class="lead">The same senior team leads every stroke, and stays until the result is in place.</p></div></div>
   ${strokes(x.approach.map((a, i) => [["Diagnose", "Decide", "Deliver", "Sustain"][i], a[0], a[1]]))}
 </div></section>

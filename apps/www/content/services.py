@@ -6,13 +6,13 @@ def slug(s):
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", s.lower())).strip("-")
 
 S = []
-def svc(cluster, name, summary, overview, when, what, approach, deliverables, outcomes, s=None, note=None, range=None):
+def svc(cluster, name, summary, overview, when, what, approach, deliverables, outcomes, s=None, note=None, engagements=None):
     x = {"cluster": cluster, "slug": s or slug(name), "name": name, "summary": summary, "overview": overview,
          "when": when, "what": what, "approach": approach, "deliverables": deliverables, "outcomes": outcomes}
     if note: x["note"] = note
-    # range: the separate offerings inside one service, each [name, what it is and when it is used, optional [link key, link label]].
+    # engagements: the kinds of engagement inside one service, each [name, when a client needs it and what they receive, optional [link key, link label]].
     # The link key is a solution id ("nexapair") or "svc-" plus a service slug.
-    if range: x["range"] = range
+    if engagements: x["engagements"] = engagements
     S.append(x)
 
 STD_APPROACH = None
@@ -272,27 +272,22 @@ svc(C, "Crisis management and business continuity",
   ["Faster, calmer decisions under pressure", "Less damage to trust and operations", "A more resilient organisation"])
 
 svc(C, "Due Diligence & Background Screening Services",
-  "Knowing who you are hiring, onboarding, backing or buying, at the depth each decision needs.",
-  ["Before you hire, appoint, onboard, lend, invest or sign, you need to know who you are dealing with. We check people and organisations at the depth the decision calls for, from the verification of one individual to a deep review across several countries.",
-   "Our checks rely on lawful public sources, on records the subject has consented to share and on lawful enquiries where permitted. No check can be exhaustive. Findings are sourced and graded for reliability, and we say plainly what could not be verified."],
-  ["You are appointing a senior executive, director or key adviser", "You are onboarding a supplier, distributor, agent or partner", "You are about to invest in, acquire or form a joint venture with a business", "A counterparty's ownership, history or reputation is unclear", "Sanctions, anti-bribery or screening rules require checks", "You need to know what assets stand behind a party"],
-  ["Agreeing the scope and depth of each check with you before work starts", "Research in corporate registries, court and regulator records, sanctions and watch lists, and the media", "Verification with the subject's consent where personal records are involved", "Corroboration of each finding against a second source where one exists", "A source log, the limits of each check and the items left for manual verification", "Recommendations on what to do about each risk found"],
-  [["Scope", "Agree who is to be checked, why, and how deep the check should go."], ["Research", "Public records, registries, court and regulator sources, media and consented records."], ["Verify", "Corroborate each finding and grade how reliable it is."], ["Report", "Clear findings, their sources, their limits and what to do next."]],
-  ["Report with sourced findings and risk indicators", "Ownership, control and director network maps where relevant", "Source log and stated limitations", "Recommended next steps"],
-  ["Decisions made knowing who is across the table", "A record of the checks behind each decision", "Risks seen before the commitment, not after"],
-  range=[
-    ["Background verification of individuals", "Checks on a person's identity, education, employment history, directorships and public record, made with their consent. Used before you appoint, engage or rely on someone."],
-    ["Basic due diligence", "A first look at a company or person from public sources: registration, ownership, directors, litigation, regulatory record and media. Used for lower-risk relationships, or to decide whether a deeper review is needed."],
-    ["Enhanced due diligence", "A deeper review across several workstreams: ownership and control, litigation and regulatory history, business interests and reputation, with findings corroborated across sources. Used when the relationship, the sum involved or the first findings carry higher risk."],
-    ["Enhanced-plus due diligence", "A deep review across several jurisdictions, led by the questions that matter to your decision, with network mapping and lawful enquiries where permitted. Used for major transactions, complex groups and parties with a cross-border history."],
-    ["Third-party and vendor due diligence", "Risk-based checks on suppliers, distributors, agents and partners, scaled to each party's risk tier. Used at onboarding and at renewal; results can be held in NexaPair.", ["nexapair", "See NexaPair"]],
-    ["Director and common-directorship network analysis", "A map of a company's current and past directors and the other companies they sit on, drawn from company filings. Used to find undisclosed related parties, linked companies and conflicts of interest."],
-    ["Ultimate beneficial ownership and control analysis", "Tracing who ultimately owns and controls an entity through holding companies, nominees and trusts, as far as the records allow. Used for onboarding, investment and screening obligations."],
-    ["Litigation and regulatory record checks", "Searches of court, tribunal and regulator records for cases, orders and enforcement actions involving a party. Used to understand disputes, liabilities and conduct before you commit."],
-    ["Sanctions, watch-list and adverse-media screening", "Screening of names against sanctions and watch lists, and a review of press and online reporting for adverse coverage. Used at onboarding and at intervals afterwards, where sanctions or anti-bribery rules require checks."],
-    ["Asset tracing", "Fact-finding on the assets a person or entity holds or controls, from public and lawfully available records, with each finding sourced. Used in recovery, disputes and enforcement, alongside your counsel."],
-    ["Pre-employment and senior-hire screening", "Verification of a candidate's credentials, career, directorships, litigation record and reputation, with the candidate's consent. Used before an offer for a senior or sensitive role."],
-    ["Pre-transaction integrity due diligence", "An integrity profile of promoters, key managers, ownership, related parties, litigation and reputation. Used before an investment, acquisition or joint venture, alongside commercial and financial diligence.", ["svc-commercial-financial-and-integrity-due-diligence", "See deal due diligence"]],
+  "Knowing who you are hiring, appointing, onboarding, backing or buying, before you commit.",
+  ["Before you hire, appoint, onboard, invest or acquire, you need to know who you are dealing with. We look into the people and organisations behind a decision, at a depth that fits what is at stake, and report what we found in plain terms.",
+   "Our work relies on lawful public sources and on information shared with consent. No review can be exhaustive. We say how reliable each finding is and what could not be verified."],
+  ["You are appointing a senior executive, director or key adviser", "You are onboarding a supplier, distributor, agent or partner", "You are about to invest in, acquire or form a joint venture with a business", "A counterparty's ownership, history or reputation is unclear", "A red flag has appeared and you need to know what is behind it"],
+  ["A scope and depth agreed with you before work starts", "Research carried out lawfully, with consent where personal information is involved", "Findings corroborated and graded for reliability", "A clear statement of the limits of each review", "Recommendations on what to do about each risk found"],
+  [["Scope", "Agree who is to be reviewed, why, and how deep the review should go."], ["Research", "Lawful research, in proportion to the risk."], ["Verify", "Corroborate each finding and grade how reliable it is."], ["Report", "Clear findings, their limits and what to do next."]],
+  ["A report with findings, their reliability and the risks they point to", "A statement of the limits of the review", "Recommended next steps"],
+  ["Decisions made knowing who is across the table", "A record of the diligence behind each decision", "Risks seen before the commitment, not after"],
+  engagements=[
+    ["Senior Management Due Diligence", "For boards and investors about to appoint, back or rely on a chief executive, director or other senior leader. You receive an independent view of the person's record and reputation, and of anything the board should weigh before it decides."],
+    ["Ethics & Integrity Due Diligence", "For when you need to know whether a business, its promoters or a prospective partner act with integrity. You receive a clear account of the integrity risks we found and what they mean for the relationship."],
+    ["Pre-acquisition Due Diligence", "For buyers and investors before an acquisition, investment or joint venture. You receive an integrity view of the target and the people behind it, with what it means for price, terms and protection.", ["svc-commercial-financial-and-integrity-due-diligence", "See deal due diligence"]],
+    ["Investigative Due Diligence", "For when a routine review is not enough: a red flag has appeared, the stakes are high or the facts are disputed. You receive a deeper inquiry led by your questions, and a report that separates what is established from what is only alleged."],
+    ["Background Screening", "For employers and boards hiring or appointing people, carried out with the person's consent. You receive a report on whether what you have been told holds up, before the offer or appointment is made."],
+    ["Third-party and Vendor Due Diligence", "For organisations taking on suppliers, distributors, agents and partners. You receive findings and a risk rating for each party, in proportion to its risk, and the results can be held in NexaPair.", ["nexapair", "See NexaPair"]],
+    ["International Due Diligence", "For when the partner, target or executive is overseas. You receive the same kind of review, carried out across jurisdictions through our network.", ["svc-international-due-diligence-and-background-checks", "See international due diligence"]],
   ])
 
 # ---------------------------------------------------------------- Technology & AI

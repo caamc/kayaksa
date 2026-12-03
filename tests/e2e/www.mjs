@@ -111,23 +111,31 @@ const sm = await (await page.request.get(BASE + "/sitemap.xml")).text();
 check(SIX.every((id) => sm.includes(`/solutions/${id}</loc>`)), "the sitemap has all six solution pages");
 const llms = await (await page.request.get(BASE + "/llms.txt")).text();
 check(SIX.every((id) => llms.includes(`/solutions/${id})`)) && (llms.match(/\(Coming Soon\)/g) || []).length === 4 && llms.includes("India: https://www.nexapair.com") && llms.includes("UAE and other GCC countries: https://www.nexapair.ae"), "the summary for AI assistants lists the six, marks four as coming soon and gives NexaPair's India address");
-// Due Diligence & Background Screening Services: a service in Crisis & Resilience, with the full range on its page.
+// Due Diligence & Background Screening Services: a service in Crisis & Resilience, described overall and by kind of engagement.
+// The owner asked that the page does not itemise the checks performed or the sources examined; NOLIST guards that.
 const DD = "/services/crisis-resilience/due-diligence-background-screening-services";
-const RANGE = ["Background verification of individuals", "Basic due diligence", "Enhanced due diligence", "Enhanced-plus due diligence", "Third-party and vendor due diligence", "Director and common-directorship network analysis", "Ultimate beneficial ownership and control analysis", "Litigation and regulatory record checks", "Sanctions, watch-list and adverse-media screening", "Asset tracing", "Pre-employment and senior-hire screening", "Pre-transaction integrity due diligence"];
+const KINDS = ["Senior Management Due Diligence", "Ethics & Integrity Due Diligence", "Pre-acquisition Due Diligence", "Investigative Due Diligence", "Background Screening", "Third-party and Vendor Due Diligence", "International Due Diligence"];
+const NOLIST = /background verification|basic due diligence|enhanced[- ]plus|enhanced due diligence|common-directorship|director network|beneficial owner|litigation|sanctions|watch-?list|adverse[- ]media|asset tracing|pre-employment|registr(y|ies)|court records/i;
+const PROMISE = /\b(within \d+|\d+ (hours|days|countries|jurisdictions)|guarantee|certified|ISO ?\d|₹|100%)/i;
 await page.goto(BASE + DD);
-await page.waitForSelector("#range .svc-card");
-const ddp = await page.evaluate(() => ({ h1: [...document.querySelectorAll("h1")].map((h) => h.textContent), cards: [...document.querySelectorAll("#range .svc-card")].map((c) => ({ name: c.querySelector("h3").textContent, words: c.querySelector("p").textContent.length, link: c.querySelector("a")?.getAttribute("href") || "" })), text: document.querySelector("#main").textContent, menu: !!document.querySelector(`.mega a[href="${location.pathname}"]`) }));
+await page.waitForSelector("#engagements .svc-card");
+const ddp = await page.evaluate(() => ({ h1: [...document.querySelectorAll("h1")].map((h) => h.textContent), cards: [...document.querySelectorAll("#engagements .svc-card")].map((c) => ({ name: c.querySelector("h3").textContent, text: c.querySelector("p").textContent, link: c.querySelector("a")?.getAttribute("href") || "" })),
+  text: [...document.querySelectorAll("#main section")].filter((x) => !x.querySelector(".svc-related")).map((x) => x.textContent).join(" "), menu: !!document.querySelector(`.mega a[href="${location.pathname}"]`) }));
 check(ddp.h1.length === 1 && ddp.h1[0] === "Due Diligence & Background Screening Services", "the due diligence and background screening service has its own page with one main heading");
-check(ddp.cards.map((x) => x.name).join("|") === RANGE.join("|") && ddp.cards.every((x) => x.words > 60), `its page lists the twelve services in the range, each with a description (${ddp.cards.length})`);
-check(ddp.cards[4].link === "/solutions/nexapair" && ddp.cards[11].link === "/services/strategy-deals/commercial-financial-and-integrity-due-diligence", "third-party due diligence links to NexaPair, and pre-transaction diligence to the deal diligence service");
-check(/lawful public sources/.test(ddp.text) && /No check can be exhaustive/.test(ddp.text) && !/\b(within \d+|\d+ (hours|days|countries|jurisdictions)|guarantee|certified|ISO ?\d|₹|100%)/i.test(ddp.text.split("Also in Crisis")[0]), "the page says what the checks rely on and makes no promise of time, price, coverage or certification");
+check(ddp.cards.map((x) => x.name).join("|") === KINDS.join("|") && ddp.cards.every((x) => /^For /.test(x.text) && /You receive/.test(x.text)), `its page presents the kinds of engagement, each saying when it is needed and what the client receives (${ddp.cards.length})`);
+check(ddp.cards[5].link === "/solutions/nexapair" && ddp.cards[2].link === "/services/strategy-deals/commercial-financial-and-integrity-due-diligence" && ddp.cards[6].link === "/services/international-desk/international-due-diligence-and-background-checks", "third-party due diligence points to NexaPair, and the pre-acquisition and international kinds to their own service pages");
+check(!NOLIST.test(ddp.text), `the page does not itemise the checks performed or the sources examined${NOLIST.test(ddp.text) ? " (found: " + ddp.text.match(NOLIST)[0] + ")" : ""}`);
+check(/lawful public sources/.test(ddp.text) && /No review can be exhaustive/.test(ddp.text) && !PROMISE.test(ddp.text), "the page says what the work relies on and makes no promise of time, price, coverage or certification");
 check(ddp.menu, "the Services menu links to it");
 await page.screenshot({ path: OUT + "www-due-diligence.png", fullPage: true });
 await page.goto(BASE + "/services/crisis-resilience");
 await page.waitForSelector(".phero h1");
 check(!!(await page.$(`#main a[href="${DD}"]`)), "the Crisis & Resilience page lists it");
 const ddHtml = await (await page.request.get(BASE + DD)).text();
-check(ddHtml.includes("<h1>Due Diligence &amp; Background Screening Services</h1>") && RANGE.every((n) => ddHtml.includes(`<b>${n}</b>`)) && ddHtml.includes('"hasOfferCatalog"') && ddHtml.includes('<a href="/solutions/nexapair">'), "the page is sent ready to read, with the range, the NexaPair link and structured data");
+const ddSent = ddHtml.split('id="site-data"')[0];
+check(ddSent.includes("<h1>Due Diligence &amp; Background Screening Services</h1>") && KINDS.every((n) => ddSent.includes(`<b>${n.replace("&", "&amp;")}</b>`)) && ddSent.includes('"hasOfferCatalog"') && ddSent.includes('<a href="/solutions/nexapair">'), "the page is sent ready to read, with the kinds of engagement, the NexaPair link and structured data");
+{ const body = ddSent.slice(ddSent.indexOf("<h1>Due Diligence"), ddSent.indexOf("Start a confidential conversation</a>")), ld = (ddSent.match(/"hasOfferCatalog".*?<\/script>/s) || [""])[0];
+  check(body.length > 500 && !NOLIST.test(body) && !NOLIST.test(ld), "what is sent to search engines, and its structured data, carry no itemised checklist either"); }
 check(sm.includes(`${DD}</loc>`) && llms.includes(`${DD})`), "the sitemap and the summary for AI assistants include it");
 // What Kay knows is built from the same data (apps/www/src/kay.ts); bundle it and read it.
 {
@@ -140,7 +148,7 @@ check(sm.includes(`${DD}</loc>`) && llms.includes(`${DD})`), "the sitemap and th
   const lines = Object.fromEntries(SIX.map((id) => [id, K.split("\n").find((l) => l.includes(`[/solutions/${id}]`)) || ""]));
   check(SIX.every((id) => lines[id]) && SIX.every((id) => lines[id].includes("COMING SOON") === SOON.includes(id)), "Kay knows the six solutions and which four are coming soon");
   const dd = K.split("\n").find((l) => l.includes(DD)) || "";
-  check(RANGE.every((n) => dd.includes(n)) && dd.includes("lawful public and consented sources"), "Kay knows the due diligence and background screening service and its twelve parts");
+  check(KINDS.every((n) => dd.includes(n)) && dd.includes("lawful public sources") && !NOLIST.test(dd.replace("do not list the individual checks or sources", "")), "Kay knows the due diligence and background screening service by its kinds of engagement, without a checklist");
   check(lines.nexapair.includes("www.nexapair.com (India)") && lines.nexapair.includes("www.nexapair.ae (UAE and other GCC countries)") && !/nexapair\.in\b|coming soon/i.test(lines.nexapair) && lines.meet.includes("meet.kayaksa.com") && lines.graphiq.includes("graphiq.kayaksa.com"), "Kay knows NexaPair's two sites and where to read about Meet by Kayak and GraphIQ");
 }
 // phone
