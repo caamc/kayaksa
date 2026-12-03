@@ -42,6 +42,29 @@ console.log("The presenter's connection drops for a moment while sharing a scree
   await a.context().close(); await b.context().close();
 }
 
+// This one checks the suite's own helper (lib/meet.mjs, cuttable), not Meet. A message the page sent just
+// before a cut used to be passed on to the real connection after the cut had closed it, and the browser
+// logged "WebSocket is already in CLOSING or CLOSED state" on the page. It happened only when a message was
+// on its way at that instant (the first scenario above cuts while the two browsers are still exchanging
+// connection details), so "no script errors" failed now and then, more often on slower machines. Here the
+// page sends without pause across the cut, which made the old helper log the error in most runs.
+console.log("A connection is cut while its page is in the middle of sending");
+{
+  const R = newMeeting("meeting", 0);
+  const mine = [];
+  const h = await joinRoom(browser, R, "host", "Anuj Agarwal", "anuj@kayaksa.com", { errs: mine, before: cuttable });
+  await h.evaluate(() => { window.busySending = setInterval(() => document.querySelector("#bhand")?.click(), 1); }); // hand up, hand down, a message each time
+  await sleep(300);
+  h.cuts.at(-1)();
+  await sleep(500);
+  await h.evaluate(() => clearInterval(window.busySending));
+  for (let i = 0; i < 100 && h.cuts.length < 2; i++) await sleep(100); // the page opens a new connection by itself
+  ok(!mine.some((e) => /CLOSING or CLOSED/.test(e)), "a message on its way when a connection is cut is not passed on to the closed connection (the suite's own helper)");
+  ok(h.cuts.length >= 2 && (await tilesN(h)) === 1, "the page whose connection was cut while it was sending reconnects by itself");
+  errs.push(...mine);
+  await h.context().close();
+}
+
 console.log("People who join while a screen is being shared");
 {
   // Each pair of people is connected by ONE of them starting and the other answering. (When both started at

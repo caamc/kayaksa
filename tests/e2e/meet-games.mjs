@@ -44,10 +44,42 @@ const human = {
   snakes: async (p) => { await p.click("#slRoll"); },
   ludo: async (p) => { if (await p.$("#ldRoll")) await p.click("#ldRoll"); else { const t = await p.$("[data-tok]"); await t?.click({ force: true }); } },
   flip: async (p) => { const ok = await p.$(".fl-hand [data-id]:not([aria-disabled])"); if (ok) { await ok.click(); const pick = await p.waitForSelector(".fl-pick [data-c]", { timeout: 800 }).catch(() => null); if (pick) await pick.click(); } else await p.click("#fDeck"); },
-  rows: async (p) => { const cards = await p.$$(".rc"); for (const c of cards) { await c.click(); await sleep(80); const t = await p.$(".rt.can"); if (t) { await t.click(); return; } if (await p.$("#rDead")) { await p.click("#rDead"); return; } await c.click(); } },
+  // Choosing a card redraws the whole hand, so each card is looked up afresh by its place in the hand: a
+  // handle taken before the redraw points at a button that is no longer on the page. A card with nothing to
+  // play (a Cut while no rival chip is on the board) is put back and the next card is tried. This used to
+  // go back to the first card through a stale handle, fail with "not attached", and be retried from the
+  // first card for ever: whenever the deal put a Cut first (about 1 deal in 17), no turn was ever taken.
+  rows: async (p) => {
+    const n = await p.$$eval(".rc", (c) => c.length);
+    for (let k = 0; k < n; k++) {
+      const card = `.rc[data-k="${k}"]`;
+      if (!(await p.$(`${card}.sel`))) await p.click(card); // an earlier pass may have left it chosen
+      await sleep(80);
+      const t = await p.$(".rt.can"); if (t) { await t.click(); return true; }
+      if (await p.$("#rDead")) { await p.click("#rDead"); return true; }
+      if (await p.$(`${card}.sel`)) await p.click(`${card}.sel`); // nothing to play with this card: put it back
+    }
+    return false; // no card in the hand could be played
+  },
   estates: async (p) => { const b = await p.$('[data-m="roll"]') || await p.$('[data-m="buy"]:not([disabled])') || await p.$('[data-m="end"]') || await p.$('[data-m="skip"]'); await b?.click(); },
   words: async (p) => { await p.click("#wPass"); },
 };
+/** Plays up to eight turns for the person at the table, as the game hands them the turn. Returns how many were taken. */
+async function takeTurns(kind) {
+  await A.waitForSelector(".gm-seat.turn", { timeout: 10000 }).catch(() => {});
+  let moves = 0;
+  for (let i = 0; i < 40 && moves < 8; i++) {
+    const s = await status(A);
+    if (/wins|draw|Game over|out!/i.test(s)) break;
+    // The board can redraw under the hand (Kayak AI moves, a card is dealt): the piece just looked up is then
+    // gone from the page. That is not a fault; the turn is simply taken again on the next pass.
+    // A turn is counted only when something was played (a game's function returns false when nothing could be).
+    if (s.includes("your turn")) { try { if ((await human[kind](A)) !== false) moves++; } catch (e) { if (!/not attached|detached|Timeout/i.test(String(e.message))) throw e; } await sleep(400); }
+    else await sleep(500);
+  }
+  await sleep(1500);
+  return moves;
+}
 for (const kind of ["ttt", "snakes", "ludo", "flip", "rows", "estates", "words"]) {
   console.log(kind);
   const id = await create(A, kind, "ai");
@@ -60,17 +92,7 @@ for (const kind of ["ttt", "snakes", "ludo", "flip", "rows", "estates", "words"]
   ok((await A.$eval(".tb-brand small", (e) => e.textContent)).includes("Designed and developed by Kayak"), `${kind}: branded as Kayak's`);
   await shot(A, `g-${kind}-lobby`);
   await A.click("#tbStart");
-  await A.waitForSelector(".gm-seat.turn", { timeout: 10000 }).catch(() => {});
-  let moves = 0;
-  for (let i = 0; i < 40 && moves < 8; i++) {
-    const s = await status(A);
-    if (/wins|draw|Game over|out!/i.test(s)) break;
-    // The board can redraw under the hand (Kayak AI moves, a card is dealt): the piece just looked up is then
-    // gone from the page. That is not a fault; the turn is simply taken again on the next pass.
-    if (s.includes("your turn")) { try { await human[kind](A); moves++; } catch (e) { if (!/not attached|detached|Timeout/i.test(String(e.message))) throw e; } await sleep(400); }
-    else await sleep(500);
-  }
-  await sleep(1500);
+  const moves = await takeTurns(kind);
   ok(moves > 0 || /wins|draw/i.test(await status(A)), `${kind}: you can take turns (${moves})`);
   ok((await logLen(A)) >= 2 || kind === "ttt", `${kind}: moves are logged`);
   if (kind !== "ttt" && kind !== "words") ok(/Kayak AI/.test(await A.$eval("#tbSeats", (e) => e.textContent)), `${kind}: Kayak AI is playing`);
@@ -79,6 +101,25 @@ for (const kind of ["ttt", "snakes", "ludo", "flip", "rows", "estates", "words"]
   await R.goto(`${BASE}/kayakers/${id}`); await R.waitForSelector(".gm-seat", { timeout: 10000 });
   await sleep(800);
   ok((await status(R)).replace(/ · your turn/, "") === (await status(A)).replace(/ · your turn/, ""), `${kind}: a colleague sees the same state`);
+}
+
+// Kayak Rows with a chosen deal: the first card in the hand is a Cut, which has nothing to remove on an empty
+// board. The shuffle comes from the seed the Start button draws, so the seed is fixed for this one game.
+// (Seed 5 deals Cut first with the present deck and shuffle. If either changes, the first check below fails
+// and says so: find another seed whose first card is a Cut and put it here.)
+console.log("rows, with a Cut dealt as the first card");
+{
+  const id = await create(A, "rows", "ai");
+  await A.goto(`${BASE}/kayakers/${id}`);
+  await A.waitForSelector("#tbStart", { timeout: 20000 });
+  await A.waitForSelector('#kxStatus[data-s="on"]', { timeout: 20000 });
+  await A.evaluate((seed) => { const real = crypto.getRandomValues.bind(crypto); crypto.getRandomValues = (a) => { real(a); if (a instanceof Uint32Array && a.length === 1) a[0] = seed; return a; }; }, 5);
+  await A.click("#tbStart");
+  await A.waitForSelector(".rc", { timeout: 10000 }).catch(() => {});
+  const first = await A.$eval('.rc[data-k="0"]', (e) => e.textContent).catch(() => "");
+  ok(/^Cut/.test(first), `rows: the deal chosen for this check puts a Cut first (the first card is "${first.slice(0, 20)}")`);
+  const moves = await takeTurns("rows");
+  ok(moves > 0 && (await logLen(A)) >= 2, `rows: a Cut that cannot be played yet does not stop the player taking turns (${moves})`);
 }
 
 console.log("Two colleagues, Tic Tac Toe");

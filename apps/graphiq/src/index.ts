@@ -46,11 +46,13 @@ app.all("/api/*", (c) => c.json({ error: "Not found." }, 404));
 
 const page = (c: any, path: string) => c.env.ASSETS.fetch(new Request(new URL(path, c.req.url)));
 const noStore = async (res: Response) => { const r = new Response(res.body, res); r.headers.set("Cache-Control", "no-store"); return r; };
-app.get("/", async (c) => c.redirect((await currentUser(c)) ? "/app" : "/login", 302));
+// The front page is the public page about GraphIQ (public/index.html). Someone already signed in goes straight to their cases, as before.
+app.get("/", async (c) => ((await currentUser(c)) ? c.redirect("/app", 302) : noStore(await page(c, "/index.html"))));
 app.get("/login", async (c) => noStore(await page(c, "/login.html")));
 app.get("/app", async (c) => ((await currentUser(c)) ? noStore(await page(c, "/app.html")) : c.redirect("/login?next=/app", 302)));
 app.get("/login.html", (c) => c.redirect("/login", 302));
 app.get("/app.html", (c) => c.redirect("/app", 302));
+app.get("/index.html", (c) => c.redirect("/", 302));
 
 app.all("*", async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);

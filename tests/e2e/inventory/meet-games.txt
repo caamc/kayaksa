@@ -15,9 +15,11 @@ ludo: branded as Kayak's
 ludo: moves are logged
 ludo: you can take turns
 rows: Kayak AI is playing
+rows: a Cut that cannot be played yet does not stop the player taking turns
 rows: a colleague sees the same state
 rows: branded as Kayak's
 rows: moves are logged
+rows: the deal chosen for this check puts a Cut first
 rows: you can take turns
 snakes: Kayak AI is playing
 snakes: a colleague sees the same state

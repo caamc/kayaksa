@@ -60,7 +60,7 @@ clientTools.get("/", async (c) => {
   ]);
   const t = Date.now();
   return c.json({
-    tools: (SITE as any).tools.filter((x: any) => x.id !== "seecounter").map((x: any) => ({ id: x.id, name: x.name, kind: x.kind, color: x.color, site: x.site || null }))
+    tools: (SITE as any).tools.filter((x: any) => !["seecounter", "meet", "graphiq"].includes(x.id)).map((x: any) => ({ id: x.id, name: x.name, kind: x.kind, color: x.color, site: x.site || null }))
       .concat([{ id: "learn", name: "Kayak Learn", kind: "Learning management", color: "#17807E", site: "learn.kayaksa.com" }, { id: "meet", name: "Kayak Meet", kind: "Meetings and calling", color: "#0E2F3C", site: "meet.kayaksa.com" }]),
     deployments: deps.map((d: any) => ({ ...d, renewInDays: d.renewal_date ? Math.round((Date.parse(d.renewal_date) - t) / 86400_000) : null })),
     monitors: mons.map((m: any) => {
