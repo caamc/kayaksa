@@ -87,7 +87,11 @@ export async function stopRec(p, ms = 90_000) {
 }
 
 // ---------------------------------------------------------------- playing a saved file back
-/** A page that plays files handed to it (no meeting, no server: the bytes come straight from the test). */
+const RANGE = 4 * MiB; // the most of a file handed to the player in one answer
+/** A page that plays files handed to it (no meeting, no server: the bytes come straight from the test).
+ *  A file is always handed over in ranges of a few MiB, as a video server does. Handing a whole file over in
+ *  one answer closes the page once the file is larger than about 75 MiB (the browser's remote-control
+ *  channel takes no single message over about 100 MB), which a two-minute busy recording can be. */
 export async function player(browser) {
   const c = await browser.newContext({ viewport: { width: 800, height: 500 } });
   const p = await c.newPage(); const files = new Map();
@@ -96,11 +100,12 @@ export async function player(browser) {
     if (u.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Playback</title><body style='margin:0;background:#000'></body>" });
     const f = files.get(u.pathname);
     if (!f) return route.fulfill({ status: 404, body: "" });
-    if (!f.path) return route.fulfill({ status: 200, contentType: f.type, body: f.body });
-    // A file on disk (a long recording) is handed over in ranges of at most 8 MiB, as a video server does.
-    const size = fs.statSync(f.path).size, m = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || "bytes=0-");
-    const from = Math.min(+m[1], size - 1), to = Math.min(m[2] ? +m[2] : size - 1, from + 8 * MiB - 1, size - 1);
-    const chunk = Buffer.alloc(to - from + 1), fd = fs.openSync(f.path, "r"); fs.readSync(fd, chunk, 0, chunk.length, from); fs.closeSync(fd);
+    const size = f.path ? fs.statSync(f.path).size : f.body.length, m = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || "bytes=0-") || [0, 0, ""];
+    if (!size) return route.fulfill({ status: 200, contentType: f.type, body: "" });
+    const from = Math.min(+m[1], size - 1), to = Math.min(m[2] ? +m[2] : size - 1, from + RANGE - 1, size - 1);
+    let chunk;
+    if (f.path) { chunk = Buffer.alloc(to - from + 1); const fd = fs.openSync(f.path, "r"); fs.readSync(fd, chunk, 0, chunk.length, from); fs.closeSync(fd); }
+    else chunk = f.body.subarray(from, to + 1);
     return route.fulfill({ status: 206, contentType: f.type, headers: { "Content-Range": `bytes ${from}-${to}/${size}`, "Accept-Ranges": "bytes" }, body: chunk });
   });
   await p.goto("http://recordings.test/");

@@ -19,15 +19,40 @@ const tail = (id, part, pos, body, sum, t = host, room = ROOM) => put(`/api/rec/
 const tailsOf = (id) => stored(`rec-tail/${ROOM}/${id}/`);
 const errs = [];
 const browser = await launch();
-const tv = await player(browser);
+// Playback has a browser of its own. Nothing a scenario does can close it, and if it is lost all the same,
+// that playback is a failed check and a new player is started for the next one.
+let cinema = await launch(), tv = await player(cinema);
 /** The stored file of a closed recording, checked against its row, then played. */
 async function saved(rec, what) {
   const file = r2get(rec.r2_key);
   const kind = rec.container === "mp4" ? "video/mp4" : "video/webm";
   const good = !!file && file.length === rec.size && rec.checksum === checksumOf(file);
-  const x = file ? await play(tv, file, kind) : { width: 0, picture: 0, ended: false, seconds: 0, error: "no file in storage" };
+  let x = { width: 0, height: 0, picture: 0, ended: false, seconds: 0, error: "no file in storage" };
+  if (file) try { x = await play(tv, file, kind); }
+    catch (e) {
+      x.error = `the player was lost (${String(e?.message || e).split("\n")[0]})`;
+      await cinema.close().catch(() => {}); cinema = await launch(); tv = await player(cinema);
+    }
   note(`${what}: ${(rec.size / MiB).toFixed(2)} MiB ${rec.container}, ${JSON.parse(rec.parts).length} part(s), ${rec.tail_bytes} bytes from checkpoints, ended "${rec.ended_how}", complete ${rec.complete}; ${played(x)}`);
   return { file, good, ...x, plays: x.width === 1280 && x.picture > 30 && x.ended && !x.error };
+}
+/** Browsers that a scenario will kill, kept here so that one it never got to kill does not stay behind. */
+const owned = [];
+const mine = async () => { const o = await ownBrowser(); owned.push(o); return o; };
+/** Pages that must outlive a scenario that goes wrong (the two-minute recording, until its own turn). */
+const keep = new Set();
+/**
+ * One scenario. An error that escapes it (a page that never showed something, a browser that went away) is
+ * reported as a failed check, what it left open is closed, and the scenarios after it still run.
+ */
+async function scenario(title, run) {
+  console.log(title);
+  try { await run(); }
+  catch (e) {
+    ok(false, `${title}: the scenario ran to its end (stopped by: ${String(e?.message || e).split("\n")[0].slice(0, 200)})`);
+    for (const c of browser.contexts()) if (!keep.has(c)) await c.close().catch(() => {});
+  }
+  for (const o of owned.splice(0)) await o.kill();
 }
 
 // A two-minute recording runs in its own meeting while the checks on the recording API are made.
@@ -35,10 +60,10 @@ const longRoom = newMeeting("meeting", 0, "QC two minutes");
 const long = await recordingHost(browser, longRoom, { scene: "busy", errs });
 const longId = await startRec(long);
 const longStarted = Date.now();
+keep.add(long.context());
 
 // ---------------------------------------------------------------- the recording API
-console.log("Checkpoints: the part still being filled is kept safe as it grows");
-{
+await scenario("Checkpoints: the part still being filled is kept safe as it grows", async () => {
   const s = await start();
   ok(s.id && s.partSize === PART && s.checkpoints === true && s.sliceMs === 2000 && s.maxHeld === 60 * MiB, `starting a recording tells the browser how to send it (parts of 5 MiB, a checkpoint every ${s.sliceMs / 1000} s, at most ${s.maxHeld / MiB} MiB waiting)`);
   const A = bytes(90_000, 1, WEBM_HEAD), B = bytes(70_000, 2), C = bytes(40_000, 3);
@@ -73,10 +98,9 @@ console.log("Checkpoints: the part still being filled is kept safe as it grows")
   ok((await tail(s.id, 1, 200_000, C)).status === 404, "a checkpoint for a closed recording is refused as closed");
   st = await state(s.id);
   ok(st.status === "ready" && st.size === 200_000 && st.container === "webm", "the page can ask how a closed recording ended up");
-}
+});
 
-console.log("A damaged checkpoint is not used");
-{
+await scenario("A damaged checkpoint is not used", async () => {
   const s = await start();
   const A = bytes(60_000, 4, WEBM_HEAD), B = bytes(50_000, 5), C = bytes(40_000, 6);
   await tail(s.id, 1, 0, A); await tail(s.id, 1, 60_000, B); await tail(s.id, 1, 110_000, C);
@@ -89,10 +113,9 @@ console.log("A damaged checkpoint is not used");
     ok(rec.complete === 0 && /failed its checksum/.test(rec.note || ""), `the row says the recording is not whole, and why (${rec.note})`);
     ok(f.complete === false, "the host's page is told it is not whole");
   }
-}
+});
 
-console.log("Checkpoints and parts together");
-{
+await scenario("Checkpoints and parts together", async () => {
   const s = await start();
   const P1 = bytes(PART, 7, WEBM_HEAD), P2 = bytes(PART, 8), T = bytes(123_456, 9);
   // Thirteen checkpoints for part 1: enough for the server to merge them into one object on the way.
@@ -120,10 +143,9 @@ console.log("Checkpoints and parts together");
   ok(rec.checksum === checksumOf(file) && JSON.parse(rec.parts).map((p) => p.size).join() === [PART, PART, 123_456].join(), "its parts are 5 MiB, 5 MiB and the remainder, and the checksum matches the file");
   const up = await openUploads();
   if (up) ok(!up.includes(rec.r2_key), "the upload in storage is finished, not left open");
-}
+});
 
-console.log("What the file is (WebM or MP4), from its own bytes");
-{
+await scenario("What the file is (WebM or MP4), from its own bytes", async () => {
   let r = await post(`/api/rec/${ROOM}/start`, host, { mime: "video/x-matroska;codecs=avc1" }); let j = await r.json();
   ok(r.status === 400 && j.code === "rec_type" && /can't keep/.test(j.error), "a recorder type that is neither WebM nor MP4 is refused before anything is recorded");
   const w = await start("video/webm;codecs=vp9,opus");
@@ -149,10 +171,9 @@ console.log("What the file is (WebM or MP4), from its own bytes");
   await put(`/api/rec/${ROOM}/${junk.id}/1?last=1`, bytes(300_000, 4), host, null);
   const jf = await finish(junk.id);
   ok(jf.http === 500 && /not a WebM or MP4 video/.test(jf.error) && recRow(junk.id).status === "failed", "a file that is neither WebM nor MP4 is never marked ready");
-}
+});
 
-console.log("Who may use the new routes");
-{
+await scenario("Who may use the new routes", async () => {
   const s = await start();
   const A = bytes(5000, 1, WEBM_HEAD);
   ok((await tail(s.id, 1, 0, A, undefined, member)).status === 403, "only the host can send checkpoints (a member can't)");
@@ -164,11 +185,11 @@ console.log("Who may use the new routes");
   ok((await tail(s.id, 1, 0, A, undefined, elsewhere)).status === 401, "an invitation to another meeting does not open this one");
   ok((await state(s.id)).held === 0, "none of those attempts stored anything");
   await finish(s.id);
-}
+});
 
 // ---------------------------------------------------------------- in a browser, as a host uses it
-console.log("A two-minute recording (active video), stopped normally");
-{
+await scenario("A two-minute recording (active video), stopped normally", async () => {
+  keep.clear(); // from here on this scenario owns the page: if it goes wrong, the page is closed with it
   await sleep(Math.max(0, 120_000 - (Date.now() - longStarted)));
   const status = await long.textContent("#recstat");
   const length = await recordedMs(long);
@@ -184,10 +205,9 @@ console.log("A two-minute recording (active video), stopped normally");
   const left = await stored(`rec-tail/${longRoom}/`);
   if (left) ok(left.length === 0, "no checkpoint is left in storage afterwards");
   await long.context().close();
-}
+});
 
-console.log("Recordings of 10 and 30 seconds, and one with every camera off, in one meeting");
-{
+await scenario("Recordings of 10 and 30 seconds, and one with every camera off, in one meeting", async () => {
   const R = newMeeting("meeting", 0, "QC several");
   const p = await recordingHost(browser, R, { scene: "camera", errs });
   const made = [];
@@ -207,13 +227,12 @@ console.log("Recordings of 10 and 30 seconds, and one with every camera off, in 
   }
   ok(made.every((m) => /Recording saved \(0:\d\d/.test(m.said)), "the host is told each time");
   await p.context().close();
-}
+});
 
-console.log("The host's browser is killed, and the host's tab is closed, while a static screen is being recorded");
-{
+await scenario("The host's browser is killed, and the host's tab is closed, while a static screen is being recorded", async () => {
   // A screen that barely changes fills a 5 MiB part in minutes: until now, all of this was lost.
   const R1 = newMeeting("meeting", 0, "QC killed static"), R2 = newMeeting("meeting", 0, "QC tab closed");
-  const own = await ownBrowser();
+  const own = await mine();
   const p = await recordingHost(own.browser, R1, { scene: "static" });
   const other = await joinRoom(browser, R1, "member", "Ria Mehta", "ria@kayaksa.com", { errs });
   const q = await recordingHost(browser, R2, { scene: "static", errs });
@@ -242,12 +261,11 @@ console.log("The host's browser is killed, and the host's tab is closed, while a
   const left = [...((await stored(`rec-tail/${R1}/`)) || []), ...((await stored(`rec-tail/${R2}/`)) || [])];
   ok(left.length === 0, "no checkpoint is left in storage");
   await other.context().close(); await q.context().close().catch(() => {});
-}
+});
 
-console.log("The host's browser is killed while active video is being recorded");
-{
+await scenario("The host's browser is killed while active video is being recorded", async () => {
   const R = newMeeting("meeting", 0, "QC killed busy");
-  const own = await ownBrowser();
+  const own = await mine();
   const p = await recordingHost(own.browser, R, { scene: "busy" });
   const id = await startRec(p);
   // Wait for a whole part to arrive and then some more, so the file is a part followed by checkpoints.
@@ -260,10 +278,9 @@ console.log("The host's browser is killed while active video is being recorded")
   ok(parts >= 1 && rec.status === "ready" && rec.size > parts * PART && rec.tail_bytes > 0 && x.good, `what was uploaded as whole parts and the checkpoints after them are joined into one recording (${parts} whole part${parts > 1 ? "s" : ""})`);
   ok(rec.ended_how === "server" && rec.complete === 0, "its row says the server closed it");
   ok(x.plays && lost < 5, `it plays to its end, and under 5 seconds were lost (${lost.toFixed(1)} s of ${(length / 1000).toFixed(1)} s recorded)`);
-}
+});
 
-console.log("The host is disconnected for a moment and comes back");
-{
+await scenario("The host is disconnected for a moment and comes back", async () => {
   const R = newMeeting("meeting", 0, "QC dropped");
   const p = await recordingHost(browser, R, { scene: "camera", errs, before: cuttable });
   const other = await joinRoom(browser, R, "member", "Ria Mehta", "ria@kayaksa.com", { errs });
@@ -281,10 +298,9 @@ console.log("The host is disconnected for a moment and comes back");
   ok(rec.status === "ready" && rec.complete === 1 && rec.ended_how === "stopped" && x.good && x.plays && Math.abs(x.seconds - length / 1000) < 2, `stopped later, it is saved whole: nothing from before, during or after the drop is missing (${x.seconds} s of ${(length / 1000).toFixed(1)} s)`);
   ok(/Recording saved \(/.test(said), "the host is told it was saved");
   await p.context().close(); await other.context().close();
-}
+});
 
-console.log("The host ends the meeting for everyone while recording");
-{
+await scenario("The host ends the meeting for everyone while recording", async () => {
   const R = newMeeting("meeting", 0, "QC ended");
   const p = await recordingHost(browser, R, { scene: "static", errs });
   const id = await startRec(p);
@@ -296,10 +312,9 @@ console.log("The host ends the meeting for everyone while recording");
   ok(rec.status === "ready" && x.good && x.plays && length / 1000 - x.seconds < 5, `the recording is saved and plays to its end (${x.seconds} s of ${(length / 1000).toFixed(1)} s)`);
   ok(rec.complete === 1 && rec.ended_how === "stopped", "the host's page had time to send the end: the recording is whole");
   await p.context().close();
-}
+});
 
-console.log("Uploads fail for a while, and then one part is refused once");
-{
+await scenario("Uploads fail for a while, and then one part is refused once", async () => {
   const R = newMeeting("meeting", 0, "QC network");
   const p = await recordingHost(browser, R, { scene: "busy", errs: [] }); // failed requests are logged by the browser as errors; that is the point here
   const id = await startRec(p);
@@ -326,10 +341,9 @@ console.log("Uploads fail for a while, and then one part is refused once");
   ok(rec.status === "ready" && rec.complete === 1 && x.good && x.plays && Math.abs(x.seconds - length / 1000) < 3, `nothing was lost: the recording is whole and plays to its end (${x.seconds} s of ${(length / 1000).toFixed(1)} s)`);
   ok(/Recording saved \(/.test(said), "the host is told it was saved");
   await p.context().close();
-}
+});
 
-console.log("The browser may only hold so much");
-{
+await scenario("The browser may only hold so much", async () => {
   const R = newMeeting("meeting", 0, "QC cap");
   // The real limit is 60 MiB; the page takes it from the server's answer, lowered here to keep the test short.
   // The camera scene is used because its size is steady (about 0.15 MiB every two seconds).
@@ -352,10 +366,9 @@ console.log("The browser may only hold so much");
   ok(rec.size >= CAP && rec.size < CAP + 0.75 * MiB, `it stopped at the limit, no more than two handovers past it (${(rec.size / MiB).toFixed(2)} MiB held, limit ${CAP / MiB} MiB)`);
   ok(rec.status === "ready" && rec.complete === 1 && x.good && x.plays && /Recording saved \(/.test(said), `once uploads work, everything recorded until then is saved and plays (${x.seconds} s of ${(length / 1000).toFixed(1)} s; “${said}”)`);
   await p.context().close();
-}
+});
 
-console.log("The page is reloaded while recording");
-{
+await scenario("The page is reloaded while recording", async () => {
   const R = newMeeting("meeting", 0, "QC reload");
   const p = await recordingHost(browser, R, { scene: "camera", errs });
   const id = await startRec(p);
@@ -372,10 +385,9 @@ console.log("The page is reloaded while recording");
   await stopRec(p);
   ok(id2 && id2 !== id && recRow(id2).status === "ready" && recRow(id).size === rec.size, "a new recording can be started straight away, and the saved one is not touched");
   await p.context().close();
-}
+});
 
-console.log("MP4, as Safari records (here: this Chromium's own MP4 recorder standing in for Safari's)");
-{
+await scenario("MP4, as Safari records (here: this Chromium's own MP4 recorder standing in for Safari's)", async () => {
   const R = newMeeting("meeting", 0, "QC mp4");
   // WebM is switched off in this page, so the recorder has to choose from the MP4 types, as it does in Safari.
   const noWebm = (p) => p.addInitScript(() => { const is = MediaRecorder.isTypeSupported.bind(MediaRecorder); MediaRecorder.isTypeSupported = (t) => !/webm/i.test(t) && is(t); });
@@ -393,10 +405,9 @@ console.log("MP4, as Safari records (here: this Chromium's own MP4 recorder stan
     ok(/Recording saved \(/.test(said), "the host is told it was saved");
   }
   await p.context().close();
-}
+});
 
-console.log("A browser that can record nothing says so before the host tries");
-{
+await scenario("A browser that can record nothing says so before the host tries", async () => {
   const R = newMeeting("meeting", 0, "QC no recorder");
   const p = await recordingHost(browser, R, { scene: "camera", errs, before: (p) => p.addInitScript(() => { MediaRecorder.isTypeSupported = () => false; }) });
   const b = await p.evaluate(() => { const e = document.querySelector("#brec"); return { tip: e.dataset.tip, label: e.getAttribute("aria-label"), off: e.getAttribute("aria-disabled") }; });
@@ -405,10 +416,9 @@ console.log("A browser that can record nothing says so before the host tries");
   ok(await p.waitForSelector("text=This browser can't record a meeting. Use a current version of Chrome, Edge, Firefox or Safari.", { timeout: 5000 }).then(() => true).catch(() => false), "pressing it explains what to use instead");
   ok(recsOf(R).length === 0 && !(await p.isVisible("#recpill")), "and nothing is started");
   await p.context().close();
-}
+});
 
-console.log("The host records from a phone");
-{
+await scenario("The host records from a phone", async () => {
   const R = newMeeting("meeting", 0, "QC phone host");
   const p = await recordingHost(browser, R, { scene: "camera", errs, opts: PHONE });
   await p.click("#bmore"); await p.locator(".menu button", { hasText: "Record" }).click();
@@ -419,10 +429,9 @@ console.log("The host records from a phone");
   await p.click("#bmore"); await p.locator(".menu button", { hasText: "Stop recording" }).click();
   ok(await p.waitForSelector("text=Recording saved (", { timeout: 30000 }).then(() => true).catch(() => false), "and the recording is saved");
   await p.context().close();
-}
+});
 
-console.log("Nothing is left behind");
-{
+await scenario("Nothing is left behind", async () => {
   const open = sql("SELECT id, meeting_id FROM recordings WHERE status = 'recording'");
   ok(open.length === 0, `no recording made here is still open (${open.length})`);
   const left = await stored("rec-tail/"), up = await openUploads();
@@ -431,9 +440,9 @@ console.log("Nothing is left behind");
     const keys = new Set(sql("SELECT r2_key FROM recordings WHERE status IN ('ready', 'failed')").map((r) => r.r2_key));
     ok(up.filter((k) => keys.has(k)).length === 0, "no closed recording has an upload still open in storage");
   } else note("NOT TESTED: the storage emulator's files could not be read, so leftovers in storage were not counted");
-}
+});
 
 console.log("script errors:", errs.slice(0, 6));
 ok(errs.length === 0, "no script errors");
-await browser.close();
+await browser.close(); await cinema.close();
 process.exit(summary());
