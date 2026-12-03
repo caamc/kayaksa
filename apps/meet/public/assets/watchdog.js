@@ -136,6 +136,7 @@ export function kick(w0, now) {
   if (w.cls === "up" || w.cls === "idle") return w;
   w.again = w.attempts > 0 || w.phase === "gaveUp"; // something was tried already: begin with a new connection
   w.attempts = 0; w.phase = "repairing"; w.due = now; w.urgent = true;
+  w.at = now; // asked now: time the page spent asleep before this must not push the repair back
   return w;
 }
 

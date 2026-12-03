@@ -35,6 +35,7 @@ const SUITES = [
   ["meet-games", "the table games against Kayak AI"],
   ["meet-qc-recording", "recordings are saved: long ones, on ending the meeting, when the host's tab goes"],
   ["meet-qc-room", "reconnecting, removal, Q&A privacy, captions and the transcript, floods, error screens, phones"],
+  ["meet-qc-connections", "stuck media connections: restart, rebuild, relay, giving up, offline and online, sound only"],
   ["meet-qc-privacy", "what one client can see of another; downloading and erasing your own data"],
   ["meet-qc-workspace", "live updates, archived conversations, links, translation, changing a meeting, calls, sign-in"],
   ["meet-qc-tour", "every screen on a computer and a phone: fits, named controls, no missing files, honest claims"],

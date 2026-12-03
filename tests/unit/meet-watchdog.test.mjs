@@ -222,6 +222,11 @@ test("kick after stopping: a new connection at once, whoever leads, then the lad
   assert.deepEqual(kinds(actions), ["rebuild", "rebuild", "relay", "relay", "giveUp"]);
   assert.equal(w.phase, "gaveUp");
 });
+test("kick after the page was asleep: the repair is not pushed back by the time asleep", () => {
+  const w = play(W.watch(0), { until: 3000, state: "connected" }).w;
+  const woke = W.kick(W.step(w, { now: 3_600_000, state: "failed", lead: false, relay: false, online: true, signalling: true, rand: 0.5 }).w, 3_600_000);
+  assert.deepEqual(W.step(woke, { now: 3_600_000, state: "failed", lead: false, relay: false, online: true, signalling: true, rand: 0.5 }).action, { do: "restart", n: 1 });
+});
 test("kick on a connection nothing has been tried on yet: a restart first", () => {
   const w = play(W.watch(0), { until: 3000, state: "disconnected" }).w;
   const r = W.step(W.kick(w, 4000), { now: 4000, state: "disconnected", lead: false, relay: false, online: true, signalling: true, rand: 0.5 });
