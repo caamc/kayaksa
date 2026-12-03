@@ -55,6 +55,9 @@ jobs:
             for (const s of r.suites) console.log(`| ${s.name} | ${s.outcome} | ${s.pass} | ${s.fail} | ${s.seconds} |`);
             console.log(`\n${r.total.pass} checks passed, ${r.total.fail} failed. Kayak AI: ${r.ai} (a test stand-in, not the real models). Migrations applied: ${r.migrations}.`);
             for (const s of r.suites) for (const m of s.failed) console.log(`- **${s.name}**: ${m}`);
+            const gone = r.suites.flatMap((s) => (s.missing || []).map((m) => `- **${s.name}**: a pinned check did not run: ${m}`));
+            console.log(`\nPinned checks that did not run: ${gone.length}. Checks not pinned yet: ${r.suites.reduce((a, s) => a + (s.unpinned || []).length, 0)}.`);
+            for (const g of gone) console.log(g);
           ' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
