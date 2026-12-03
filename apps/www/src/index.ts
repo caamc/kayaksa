@@ -15,6 +15,7 @@ import SERVICES from "../public/assets/services.json";
 import { kayApi, redact } from "./kay";
 import { purgeRecordings, pack as kayPack, engineOn as kayEngineOn, recordingsOn as kayRecordingsOn } from "./kay-voice";
 import { syncMemory, weeklyDrafts, dailyCleanup, seedMemory } from "./learning";
+import { loadHub } from "./aihub";
 import type { Env } from "./env";
 
 type C = { Bindings: Env };
@@ -470,7 +471,7 @@ app.post("/api/kay/feedback", async (c) => {
   return c.json({ ok: true });
 });
 app.route("/api/kay", kayApi(siteData));
-app.get("/api/health", (c) => c.json({ ok: true, site: "www", kay: !!(c.env.ANTHROPIC_API_KEY || c.env.GEMINI_API_KEY || c.env.OPENAI_API_KEY || c.env.XAI_API_KEY), voice: !!(c.env.GEMINI_API_KEY || c.env.OPENAI_API_KEY || c.env.AI), kayAi: !!c.env.AI, languageEngine: kayEngineOn(c.env), recordings: kayRecordingsOn(c.env), pack: [...kayPack(c.env)] }));
+app.get("/api/health", async (c) => { const h = await loadHub(c.env); return c.json({ ok: true, site: "www", kay: h.serves("www.kay.chat"), voice: h.has("google") || h.has("openai") || !!c.env.AI, kayAi: !!c.env.AI, languageEngine: kayEngineOn(c.env), recordings: kayRecordingsOn(c.env), pack: [...kayPack(c.env)] }); });
 app.all("/api/*", (c) => c.json({ error: "Not found." }, 404));
 
 // Brand Defence & Integrity's official logo, served from its own website and cached at the edge.

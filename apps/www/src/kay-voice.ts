@@ -9,8 +9,10 @@
 import { Hono } from "hono";
 import { rateLimit, clientIp, str } from "../../../packages/core/src/http";
 import { completeText } from "../../../packages/core/src/ai";
+import { hasKey, NotConnected } from "../../../packages/core/src/aiplugs";
 import { sealBytes, sealText } from "../../../packages/core/src/voiceseal";
 import type { Env } from "./env";
+import { kai } from "./aihub";
 import {
   FEATURES, parsePack, pickMode, norm, known, translatePlan, voicePlan, listenPlan, catalogue, voiceNotice,
   INDICTRANS2, VOICE_NOTICE_VERSION, guessLanguage, chunks, type Feature, type Mode, type TranslateStep,
@@ -24,8 +26,10 @@ const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((x) => x.toString
 
 // ------------------------------------------------------------------ what is switched on
 export const pack = (env: Env) => parsePack(env.KAY_PACK);
-export const engineOn = (env: Env) => !!env.KAY_LANGUAGE_ENGINE_URL;
-export const plusOn = (env: Env) => !!(env.ANTHROPIC_API_KEY || env.GEMINI_API_KEY || env.OPENAI_API_KEY || env.XAI_API_KEY);
+// Keys and the engine's address come from the AI hub (aihub.ts): a connection saved in the staff portal
+// when there is one, otherwise the deployment's own secret.
+export const engineOn = (env: Env) => kai(env).has("kay_engine");
+export const plusOn = (env: Env) => kai(env).serves("www.kay.chat");
 export const ownOn = (env: Env) => !!env.AI;
 export const retentionDays = (env: Env) => Math.max(1, Math.min(3650, Number(env.KAY_VOICE_RETENTION_DAYS || 365)));
 export const recordingsOn = (env: Env, p = pack(env)) => p.has("recordings") && !!env.VOICE && (env.KAY_VOICE_KEY || "").length >= 32;
@@ -39,10 +43,10 @@ const packRefusal = (f: Feature) => ({ error: "That feature is not switched on f
 // ------------------------------------------------------------------ the language engine (optional, self-hosted)
 // Same API as NexaPair's ml/nexamind-language service, so one GPU server can serve both.
 async function engine(env: Env, path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
-  const base = String(env.KAY_LANGUAGE_ENGINE_URL || "").replace(/\/$/, "");
+  const base = kai(env).url("kay_engine"), token = kai(env).key("kay_engine");
   if (!base) throw new Error("language engine not configured");
   const headers = new Headers(init.headers);
-  if (env.KAY_LANGUAGE_ENGINE_TOKEN) headers.set("Authorization", `Bearer ${env.KAY_LANGUAGE_ENGINE_TOKEN}`);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   const r = await fetch(base + path, { ...init, headers, signal: AbortSignal.timeout(init.timeoutMs ?? 20000) });
   if (!r.ok) throw new Error(`language engine ${path} ${r.status}`);
   return r;
@@ -74,17 +78,19 @@ async function step(env: Env, s: TranslateStep, text: string): Promise<string> {
   }
   // Kayak AI+ only: Claude for language pairs the open models do not cover.
   const name = (c: string) => { try { return new Intl.DisplayNames(["en"], { type: "language" }).of(c) || c; } catch { return c; } };
-  return (await completeText(env, "anthropic", {
-    system: `Translate the user's text from ${s.from ? name(s.from) : "its language"} into ${name(s.to)}. Keep names, numbers and links as they are. Reply with the translation only.`,
-    messages: [{ role: "user", content: text }], maxTokens: 1200, temperature: 0, model: env.KAY_TRANSLATE_MODEL || "claude-haiku-5-5",
-  })).trim();
+  return (await claudeText(env, `Translate the user's text from ${s.from ? name(s.from) : "its language"} into ${name(s.to)}. Keep names, numbers and links as they are. Reply with the translation only.`, text, 1200)).trim();
 }
+/** Claude for translation and transliteration: the model chosen in Settings, else KAY_TRANSLATE_MODEL, else Haiku. */
+const claudeText = (env: Env, system: string, text: string, maxTokens: number) => kai(env).run("www.voice.translate", (w) => {
+  if (!hasKey(w.env, "anthropic")) throw new NotConnected("Claude");
+  return completeText(w.env, "anthropic", { system, messages: [{ role: "user", content: text }], maxTokens, temperature: 0, model: w.model || w.env.KAY_TRANSLATE_MODEL || "claude-haiku-5-5" });
+});
 
 /** Translates text, trying the language engine first (Kayak AI+), then Kayak's own Workers AI models. */
 export async function translateText(env: Env, text: string, from: string, to: string, mode: Mode): Promise<{ text: string; engine: string; steps: TranslateStep[] }> {
   from = norm(from) || guessLanguage(text);
   to = norm(to);
-  const llm = mode === "kayak_ai_plus" && !!env.ANTHROPIC_API_KEY;
+  const llm = mode === "kayak_ai_plus" && kai(env).has("anthropic");
   const plans: TranslateStep[][] = [];
   if (mode === "kayak_ai_plus" && engineOn(env)) plans.push(translatePlan(from, to, { engine: true, llm: false }) || []);
   const own = translatePlan(from, to, { engine: false, llm });
@@ -118,8 +124,8 @@ export async function transliterate(env: Env, text: string, lang: string, direct
   const system = direction === "to_native"
     ? `The user typed ${name} words in Roman (English) letters, the way people type on a phone. Rewrite them in the standard ${name} script, word for word. Do not translate. Keep English words, names, numbers and punctuation as they are. Reply with the converted text only.`
     : `Write the user's ${name} text in Roman (English) letters, the way an Indian reader would type it, word for word. Do not translate. Reply with the converted text only.`;
-  if (mode === "kayak_ai_plus" && env.ANTHROPIC_API_KEY) {
-    const t = await completeText(env, "anthropic", { system, messages: [{ role: "user", content: text }], maxTokens: 800, temperature: 0, model: env.KAY_TRANSLATE_MODEL || "claude-haiku-5-5" }).catch(() => "");
+  if (mode === "kayak_ai_plus" && kai(env).has("anthropic")) {
+    const t = await claudeText(env, system, text, 800).catch(() => "");
     if (t.trim()) return { text: t.trim(), engine: "claude" };
   }
   if (env.AI) {
@@ -135,10 +141,28 @@ const HALLUCINATIONS = /^(thank you\.?|thanks for watching\.?|you|bye\.?|\.|subt
 const cleanText = (t: unknown) => { const s = String(t || "").replace(/\s+/g, " ").trim(); return HALLUCINATIONS.test(s) ? "" : s.slice(0, 2000); };
 
 type Heard = { text: string; language: string; engine: string };
-export async function hear(env: Env, audio: ArrayBuffer, type: string, lang: string, mode: Mode, fallbacks: { gemini?: (b: ArrayBuffer, t: string) => Promise<string>; openai?: (b: ArrayBuffer, t: string) => Promise<string> } = {}): Promise<Heard> {
-  const plan = listenPlan(mode, { engine: engineOn(env), workers: !!env.AI, gemini: !!(env.GEMINI_API_KEY && fallbacks.gemini), openai: !!(env.OPENAI_API_KEY && fallbacks.openai) });
+/** The provider chosen in Settings for a voice use goes to the front of the plan; the rest of the plan stays as the fallback. */
+const CHOSEN: Record<string, string> = { google: "gemini", openai: "openai", kay_engine: "engine" };
+function chosenFirst<T extends string>(env: Env, useId: string, plan: T[], can: Record<string, boolean>): { plan: T[]; first: T | ""; model?: string } {
+  const w = kai(env).choice(useId), first = (w && can[CHOSEN[w.provider!]] ? CHOSEN[w.provider!] : "") as T | "";
+  return first ? { plan: [first, ...plan.filter((p) => p !== first)], first, model: w!.model } : { plan, first: "" };
+}
+/** Records how a voice use went. `first` is the provider Settings put first (when it did); `used` is the one that answered. */
+async function voiceDone(env: Env, useId: string, first: string, used: string, why: string) {
+  const h = kai(env), fell = first && used !== first ? `${why || "The chosen provider did not answer."} Using the deployed set-up instead.` : "";
+  if (used) await h.worked(useId, first && used === first ? { via: "choice" } : h.base, fell);
+  else await h.failed(useId, new Error(why), fell);
+}
+
+type Transcriber = (b: ArrayBuffer, t: string, model?: string) => Promise<string>;
+export async function hear(env: Env, audio: ArrayBuffer, type: string, lang: string, mode: Mode, fallbacks: { gemini?: Transcriber; openai?: Transcriber } = {}): Promise<Heard> {
+  const can = { engine: engineOn(env), workers: !!env.AI, gemini: !!(kai(env).has("google") && fallbacks.gemini), openai: !!(kai(env).has("openai") && fallbacks.openai) };
+  const { plan, first, model } = chosenFirst(env, "www.voice.listen", listenPlan(mode, can), can);
   const hint = lang && lang !== "auto" ? norm(lang) : "";
+  let why = "";
+  const heard = async (h: Heard, p: string) => { await voiceDone(env, "www.voice.listen", first, p, why); return h; };
   for (const p of plan) {
+    const m = p === first ? model : undefined;
     try {
       if (p === "engine") {
         const form = new FormData();
@@ -146,41 +170,47 @@ export async function hear(env: Env, audio: ArrayBuffer, type: string, lang: str
         if (hint) form.append("language", hint);
         const r: any = await (await engine(env, "/v1/transcribe", { method: "POST", body: form, timeoutMs: 45000 })).json();
         const text = cleanText(r.text);
-        if (text) return { text, language: norm(r.language) || hint, engine: "whisper-large-v3" };
+        if (text) return heard({ text, language: norm(r.language) || hint, engine: "whisper-large-v3" }, p);
       }
       if (p === "workers") {
         const input: any = { audio: b64(audio), task: "transcribe", vad_filter: true, condition_on_previous_text: false };
         if (hint && hint !== "yue") input.language = hint === "jv" ? "jw" : hint;
         const r: any = await env.AI!.run("@cf/openai/whisper-large-v3-turbo" as any, input);
         const text = cleanText(r?.text);
-        if (text) return { text, language: norm(r?.transcription_info?.language) || hint, engine: "whisper-large-v3-turbo" };
+        if (text) return heard({ text, language: norm(r?.transcription_info?.language) || hint, engine: "whisper-large-v3-turbo" }, p);
       }
-      if (p === "gemini" && fallbacks.gemini) { const text = cleanText(await fallbacks.gemini(audio, type)); if (text) return { text, language: hint || guessLanguage(text), engine: "gemini" }; }
-      if (p === "openai" && fallbacks.openai) { const text = cleanText(await fallbacks.openai(audio, type)); if (text) return { text, language: hint || guessLanguage(text), engine: "openai" }; }
-    } catch (e: any) { console.error("kay listen", p, String(e?.message || e).slice(0, 200)); }
+      if (p === "gemini" && fallbacks.gemini) { const text = cleanText(await fallbacks.gemini(audio, type, m)); if (text) return heard({ text, language: hint || guessLanguage(text), engine: "gemini" }, p); }
+      if (p === "openai" && fallbacks.openai) { const text = cleanText(await fallbacks.openai(audio, type, m)); if (text) return heard({ text, language: hint || guessLanguage(text), engine: "openai" }, p); }
+    } catch (e: any) { why ||= kai(env).clean(e); console.error("kay listen", p, kai(env).clean(e).slice(0, 200)); }
   }
+  if (why) await voiceDone(env, "www.voice.listen", first, "", why); // silence is not a failure; an error is
   return { text: "", language: hint, engine: "none" };
 }
 
 // ------------------------------------------------------------------ spoken replies
 export type Audio = { bytes: ArrayBuffer; type: string; voice: string };
-type Voices = { gemini?: (t: string, lang: string) => Promise<{ bytes: ArrayBuffer; type: string }>; openai?: (t: string, lang: string) => Promise<{ bytes: ArrayBuffer; type: string }> };
+type Speaker = (t: string, lang: string, model?: string) => Promise<{ bytes: ArrayBuffer; type: string }>;
+type Voices = { gemini?: Speaker; openai?: Speaker };
 export async function speakIn(env: Env, text: string, lang: string, mode: Mode, voices: Voices): Promise<Audio | null> {
-  const plan = voicePlan(lang, mode, { engine: engineOn(env), gemini: !!(env.GEMINI_API_KEY && voices.gemini), openai: !!(env.OPENAI_API_KEY && voices.openai), melo: !!env.AI });
+  const can = { engine: engineOn(env), gemini: !!(kai(env).has("google") && voices.gemini), openai: !!(kai(env).has("openai") && voices.openai), melo: !!env.AI };
+  const { plan, first, model } = chosenFirst(env, "www.voice.speak", voicePlan(lang, mode, can), can);
+  let why = "";
+  const said = async (a: Audio, v: string) => { await voiceDone(env, "www.voice.speak", first, v, why); return a; };
   for (const v of plan) {
+    const m = v === first ? model : undefined;
     try {
       if (v === "engine") {
         const r = await engine(env, "/v1/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, language: norm(lang) }), timeoutMs: 45000 });
-        return { bytes: await r.arrayBuffer(), type: r.headers.get("Content-Type") || "audio/wav", voice: "indic-parler-tts" };
+        return said({ bytes: await r.arrayBuffer(), type: r.headers.get("Content-Type") || "audio/wav", voice: "indic-parler-tts" }, v);
       }
-      if (v === "gemini" && voices.gemini) return { ...(await voices.gemini(text, norm(lang))), voice: "gemini" };
-      if (v === "openai" && voices.openai) return { ...(await voices.openai(text, norm(lang))), voice: "openai" };
+      if (v === "gemini" && voices.gemini) return said({ ...(await voices.gemini(text, norm(lang), m)), voice: "gemini" }, v);
+      if (v === "openai" && voices.openai) return said({ ...(await voices.openai(text, norm(lang), m)), voice: "openai" }, v);
       if (v === "melo") {
         const r: any = await env.AI!.run("@cf/myshell-ai/melotts" as any, { prompt: text, lang: norm(lang) } as any);
         const a = typeof r?.audio === "string" ? r.audio : "";
-        if (a) return { bytes: unb64(a).buffer as ArrayBuffer, type: "audio/mpeg", voice: "melotts" };
+        if (a) return said({ bytes: unb64(a).buffer as ArrayBuffer, type: "audio/mpeg", voice: "melotts" }, v);
       }
-    } catch (e: any) { console.error("kay speak", v, String(e?.message || e).slice(0, 200)); }
+    } catch (e: any) { why ||= kai(env).clean(e); console.error("kay speak", v, kai(env).clean(e).slice(0, 200)); }
   }
   return null; // the browser uses the device's own voice
 }
@@ -226,7 +256,7 @@ function usage(c: any, col: string, n = 1) {
 
 // ------------------------------------------------------------------ routes
 type Fallbacks = {
-  transcribe: { gemini?: (b: ArrayBuffer, t: string) => Promise<string>; openai?: (b: ArrayBuffer, t: string) => Promise<string> };
+  transcribe: { gemini?: Transcriber; openai?: Transcriber };
   voices: (env: Env) => Voices;
 };
 
@@ -310,7 +340,7 @@ export function kayLanguageApi(fb: (env: Env) => Fallbacks) {
   app.post("/listen", async (c) => {
     need(c.env, "voice_in");
     const mode = modeFor(c.env, c.req.query("mode"));
-    if (!mode || (!c.env.AI && !engineOn(c.env) && !c.env.GEMINI_API_KEY && !c.env.OPENAI_API_KEY)) return c.json({ error: "Voice input is not configured. Please type instead." }, 503);
+    if (!mode || (!c.env.AI && !engineOn(c.env) && !kai(c.env).has("google") && !kai(c.env).has("openai"))) return c.json({ error: "Voice input is not configured. Please type instead." }, 503);
     const ip = clientIp(c);
     if (!(await rateLimit(c.env.DB, `kaylisten:${ip}`, 40, 600)) || !(await rateLimit(c.env.DB, `kaylistenday:${ip}`, 200, 86400))) return c.json({ error: "You've spoken to me a lot today. Please type for now." }, 429);
     if (!(await rateLimit(c.env.DB, "kaylisten:all", Number(c.env.KAY_VOICE_DAILY_CAP || 3000), 86400))) return c.json({ error: "Voice is resting for today. Please type instead." }, 429);

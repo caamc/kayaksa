@@ -1,0 +1,45 @@
+{
+  // STAGING copy of the staff portal. Test data only. See docs/staging.md.
+  //
+  // It exists so that staff can sign in to staging Meet the way they do in production: password and
+  // two-factor here, then single sign-on. It is a separate worker with its own database; every name ends
+  // in "-staging". It is published only by .github/workflows/deploy-staging.yml, by hand.
+  //
+  // What it leaves out, on purpose:
+  //  - No scheduled jobs. The production portal's jobs watch the live sites and write to people; a
+  //    staging copy must do neither. (A free-plan Cloudflare account may also hold only five in all.)
+  //  - No Learn, website, vault, careers or voice bindings. Those parts of the portal say they are not
+  //    connected. Only what Meet needs is here: this portal's database, Meet's database and recordings.
+  //  - No AI binding and no AI keys, unless the workflow's Kayak AI switch is on (binding only).
+  //  - No BOOTSTRAP_TOKEN. First-run set-up stays switched off until the owner places a token by hand,
+  //    uses it once and removes it (docs/staging.md, "The first staff account").
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "kayaksa-internal-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": [] },
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none", "not_found_handling": "none" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "kayaksa-internal-staging", "database_id": "STAGING-INTERNAL-DATABASE-ID", "migrations_dir": "migrations" },
+    { "binding": "MEET_DB", "database_name": "kayaksa-meet-staging", "database_id": "STAGING-MEET-DATABASE-ID" }
+  ],
+  "r2_buckets": [{ "binding": "BRAND", "bucket_name": "kayaksa-brand-staging" }, { "binding": "MEET_REC", "bucket_name": "kayaksa-meet-staging" }],
+  "rules": [{ "type": "Data", "globs": ["**/*.ttf"], "fallthrough": false }],
+  "observability": { "enabled": true },
+  "vars": {
+    "ENVIRONMENT": "staging",
+    "SITE_URL": "https://kayaksa-internal-staging.STAGING-WORKERS-SUBDOMAIN.workers.dev",
+    "INTERNAL_URL": "https://kayaksa-internal-staging.STAGING-WORKERS-SUBDOMAIN.workers.dev",
+    "MEET_URL": "https://kayaksa-meet-staging.STAGING-WORKERS-SUBDOMAIN.workers.dev",
+    // A made-up address: the first staff account on staging is not a real mailbox. Nothing is sent to it.
+    "SUPERADMIN_EMAILS": "staging-admin@example.com",
+    "AI_DEFAULT_PROVIDER": "anthropic",
+    "AI_DAILY_MESSAGE_LIMIT": "20",
+    "MAIL_FROM": "Kayak STAGING (test only) <no-reply@kayaksa.com>"
+  }
+  // Secrets, set by the staging workflow and never shown: AUTH_ENCRYPTION_KEY, PII_ENCRYPTION_KEY,
+  // MEET_SIGNING_KEY (shared with kayaksa-meet-staging).
+}

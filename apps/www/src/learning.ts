@@ -5,8 +5,10 @@
 //   common intents, and Claude drafts a vetted-quality answer for each. Drafts wait for a Kayak
 //   admin to approve them in internal.kayaksa.com before Kay ever uses them.
 // - Daily: questions older than 90 days are deleted.
-import { completeJson, pickProvider } from "../../../packages/core/src/ai";
+import { completeJson } from "../../../packages/core/src/ai";
+import { chatOf } from "../../../packages/core/src/aiplugs";
 import { kayKnowledge } from "./kay";
+import { loadHub } from "./aihub";
 import type { Env } from "./env";
 import SITE from "./site-data.json";
 
@@ -34,12 +36,12 @@ export async function syncMemory(env: Env) {
 
 export async function weeklyDrafts(env: Env, siteData: any) {
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const rows = await env.DB.prepare("SELECT question FROM kay_questions WHERE at > ? AND answered_by IN ('claude','lite','anthropic','google','openai','xai') AND turn <= 2 ORDER BY id DESC LIMIT 600").bind(since).all<any>();
+  const rows = await env.DB.prepare("SELECT question FROM kay_questions WHERE at > ? AND answered_by IN ('claude','lite','anthropic','google','openai','xai','compatible') AND turn <= 2 ORDER BY id DESC LIMIT 600").bind(since).all<any>();
   if (rows.results.length < 5) return;
-  const provider = pickProvider(env, "anthropic");
-  if (!provider) return;
+  const ai = await loadHub(env);
+  if (!ai.serves("www.kay.learning")) return;
   const existing = await env.DB.prepare("SELECT question FROM kay_memory WHERE status IN ('approved','pending')").all<any>();
-  const drafts = await completeJson<{ intents: { question: string; asked: number; answer: string; voice: string }[] }>(env, provider, {
+  const drafts = await ai.run("www.kay.learning", (w) => { const p = chatOf(w, "anthropic"); return completeJson<{ intents: { question: string; asked: number; answer: string; voice: string }[] }>(w.env, p.id, { model: p.model,
     system: `You help Kay, the website assistant of Kayak Strategic Advisors, learn. You receive anonymised visitor questions from the past week. Group them by intent and pick the up to 12 most frequently asked intents that a single, stable, vetted answer can serve well (skip greetings, personal chit-chat, news, and anything that depends on the visitor's own facts). For each, write:
 - question: the clearest canonical phrasing of the intent;
 - asked: how many of the questions belong to it;
@@ -53,7 +55,7 @@ ${kayKnowledge(siteData)}`,
     messages: [{ role: "user", content: rows.results.map((r) => `- ${r.question}`).join("\n").slice(0, 60000) }],
     maxTokens: 6000,
     temperature: 0.2,
-  });
+  }); });
   const now = new Date().toISOString();
   const stmts = (drafts.intents || []).filter((d) => d.question && d.answer).slice(0, 12).map((d) =>
     env.DB.prepare("INSERT INTO kay_memory (id, question, answer, voice_answer, source, asked, status, created_at) VALUES (?,?,?,?,?,?,?,?)")

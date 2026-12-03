@@ -25,10 +25,12 @@ export const NAV = [
   { group: "Governance", items: [{ id: "launch", label: "Launch monitor", icon: "clock" }, { id: "certs", label: "Certifications", icon: "award" }] },
   { group: "Grow & Connect", items: [{ id: "network", label: "Kayak Network", icon: "network" }, { id: "website", label: "Website & competitors", icon: "globe" }, { id: "learn", label: "Kayak Learn", icon: "learn" }] },
   { group: "HR & Admin", items: [{ id: "roles", label: "Roles & responsibilities", icon: "briefcase" }, { id: "masters", label: "People Masters", icon: "lock" }, { id: "drive", label: "Document Drive", icon: "folder" }] },
-  { group: "Administration", admin: true, items: [{ id: "admin", label: "People & access", icon: "users" }, { id: "brain", label: "Kayak AI memory", icon: "key" }, { id: "sales", label: "Learn sales", icon: "briefcase" }, { id: "security", label: "Security", icon: "shield" }, { id: "audit", label: "Audit log", icon: "activity" }] },
+  { group: "Administration", admin: true, items: [{ id: "admin", label: "People & access", icon: "users" }, { id: "brain", label: "Kayak AI memory", icon: "key" }, { id: "train", label: "Train Kayak AI", icon: "spark" }, { id: "sales", label: "Learn sales", icon: "briefcase" }, { id: "security", label: "Security", icon: "shield" }, { id: "audit", label: "Audit log", icon: "activity" },
+    // Settings (AI connections) is for SuperAdmins only; the server refuses everyone else.
+    { id: "settings", label: "Settings", icon: "bolt", superadmin: true }] },
 ];
 
-const VIEWS = { home: "home", digital: "digital", updates: "updates", meet: "meet", confluence: "confluence", brand: "brand", tools: "tools", clienttools: "clienttools", network: "network", studio: "studio", ai: "ai", board: "board", briefs: "briefs", cards: "cards", decks: "decks", store: "store", launch: "launch", certs: "certs", learn: "learn", website: "website", roles: "roles", masters: "masters", drive: "drive", security: "security", sales: "sales", admin: "admin", brain: "brain", audit: "security", account: "account" };
+const VIEWS = { home: "home", digital: "digital", updates: "updates", meet: "meet", confluence: "confluence", brand: "brand", tools: "tools", clienttools: "clienttools", network: "network", studio: "studio", ai: "ai", board: "board", briefs: "briefs", cards: "cards", decks: "decks", store: "store", launch: "launch", certs: "certs", learn: "learn", website: "website", roles: "roles", masters: "masters", drive: "drive", security: "security", sales: "sales", admin: "admin", brain: "brain", train: "train", settings: "settings", audit: "security", account: "account" };
 
 export const state = { me: null };
 
@@ -42,7 +44,7 @@ function shell() {
   const me = state.me;
   $("#who").innerHTML = String(html`<span class="avatar">${initials(me.name, me.email)}</span><span class="meta">${me.name || me.email}<small>${me.title || ({ superadmin: "SuperAdmin", admin: "Administrator", editor: "Editor", employee: "Employee" })[me.role]}</small></span>`);
   $("#side").innerHTML = NAV.filter((g) => !g.admin || me.can.admin)
-    .map((g) => `<div class="grp">${esc(g.group)}</div>` + g.items.map((i) => `<a href="#/${i.id}" data-id="${i.id}">${ico(i.icon)}<span>${esc(i.label)}</span></a>`).join(""))
+    .map((g) => `<div class="grp">${esc(g.group)}</div>` + g.items.filter((i) => !i.superadmin || me.isSuperadmin).map((i) => `<a href="#/${i.id}" data-id="${i.id}">${ico(i.icon)}<span>${esc(i.label)}</span></a>`).join(""))
     .join("") + `<a href="#/account" data-id="account">${ico("settings")}<span>My account</span></a><a href="#" id="signout">${ico("logout")}<span>Sign out</span></a>
     <div class="foot">Kayak Strategic Advisors · Mumbai · Thane<br>Confidential: for Kayak staff only.</div>`;
   $("#signout").onclick = async (e) => { e.preventDefault(); await api("/api/auth/logout", { body: {} }).catch(() => {}); location.href = "/login"; };

@@ -1,0 +1,99 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+(setup) the photo is in storage before the account is closed
+Kayak-team pages (usage, Kayakers, self-test) are refused to clients
+a Kayak employee the client doesn't work with is not in the people list
+a POST from another site is refused
+a POST with no origin is refused
+a call between other people cannot be looked up
+a client cannot add people
+a client cannot call another client
+a client cannot connect apps
+a client cannot create channels
+a client cannot join a channel by themselves
+a client cannot message an employee they don't work with
+a client cannot message another client
+a client cannot rename a channel
+a client cannot reset or turn off anyone's access
+a client cannot start a meeting outside a shared conversation
+a guest cannot export the transcript record
+a guest cannot start a recording
+a guest cannot write the minutes
+a guest link for one meeting does not open another
+a guest link opens its own meeting
+a link whose role was changed by hand is refused
+a message cannot be posted into it
+a message someone else wrote stays as they wrote it
+a private client channel is closed to employees who aren't in it
+a private internal channel is closed too
+an expired link is refused
+an unrelated employee's profile cannot be opened
+another client is not in the people list
+another client's channel cannot be opened
+another client's meeting cannot be looked up
+another client's photo cannot be fetched
+another client's profile cannot be opened
+attendance records no longer name them
+casting needs sign-in
+closing the account needs the word ERASE
+it cannot be summarised by Kayak AI
+its file list cannot be read
+2x its files cannot be downloaded
+its messages cannot be pinned
+its messages cannot be reacted to
+its messages cannot be read
+its messages cannot be saved
+its pins cannot be read
+its tasks cannot be changed
+its tasks cannot be deleted
+its tasks cannot be read
+meeting feedback no longer names them
+meeting transcripts no longer name them as speaker
+name, email, organisation and sign-in secret are erased
+no script errors
+other people's activity no longer names them
+private-channel meetings are not listed for employees outside the channel
+profile details are erased
+search finds nothing from another client's channel
+search finds nothing from it
+search finds the client's own conversations
+signed-out request to /api/diag is refused
+signed-out request to /api/ws/boot is refused
+signed-out request to /api/ws/calendar is refused
+signed-out request to /api/ws/people is refused
+signed-out request to /api/wsx/prefs is refused
+signed-out request to /files/<id> is refused
+someone else's message cannot be deleted
+someone else's message cannot be edited
+someone else's to-do cannot be changed
+the Kayak employee they work with is listed
+the calendar connection and its sign-in tokens are deleted
+the client closes their account
+the client uploads a photo
+the client's own meeting can be looked up
+the conversation's own lines (was added, joined, started a meeting) no longer name them
+the copy of my data downloads
+the photo is deleted from storage
+the workspace sends signed-out visitors to sign-in
+their activity feed is deleted
+their private to-dos are deleted
+their saved-message list is deleted
+their sessions are deleted
+they are removed from every conversation
+they are signed out everywhere
+what they wrote stays in the shared conversation under “Former participant”
+…and joined with the client's account
+…nor changed
+…nor its calendar file
+…nor its minutes
+…nor joined with the client's account
+…or answered
+…or inside someone else's
+…with meetings I attended
+…with my activity
+…with my messages
+…with my profile details
+…with my saved settings
+…with my status
+…with my to-dos
+…with which calendar account I connected
+…without the calendar sign-in tokens themselves

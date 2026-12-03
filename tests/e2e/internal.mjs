@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 import { createHmac } from "node:crypto";
 import { readFileSync, mkdirSync } from "node:fs";
+import { aiChecks } from "./lib/internal-ai.mjs";
 
 const BASE = process.env.BASE || "http://127.0.0.1:8702";
 const OUT = new URL("./out/", import.meta.url).pathname;
@@ -75,7 +76,7 @@ check(fg1.ok() && fg2.ok() && (await fg1.json()).message === (await fg2.json()).
 const again = await page.request.post(`${BASE}/api/auth/setup`, { data: { email: EMAIL, token: vars.BOOTSTRAP_TOKEN, name: "X", password: PASSWORD + "x" }, headers: { Origin: BASE } });
 check(again.status() === 409 || again.status() === 403, "set-up refuses an already active SuperAdmin");
 
-for (const v of ["website/sections", "website/competitors", "roles", "masters/employee", "masters/partner", "masters/director", "masters/client", "masters/distributor", "drive", "digital", "updates", "clienttools", "clienttools/monitoring", "studio", "board", "briefs", "store", "launch", "certs", "brain", "brand", "tools", "network", "ai", "cards", "decks", "website", "learn", "admin", "audit", "security/overview", "security/events", "security/blocks", "confluence", "account"]) {
+for (const v of ["website/sections", "website/competitors", "roles", "masters/employee", "masters/partner", "masters/director", "masters/client", "masters/distributor", "drive", "digital", "updates", "clienttools", "clienttools/monitoring", "studio", "board", "briefs", "store", "launch", "certs", "brain", "brand", "tools", "network", "ai", "cards", "decks", "website", "learn", "admin", "audit", "security/overview", "security/events", "security/blocks", "confluence", "account", "train", "settings"]) {
   await page.goto(`${BASE}/app#/${v}`);
   await page.waitForFunction(() => !document.querySelector("#main .spinner") || document.querySelector("#main h1"), null, { timeout: 15000 });
   await page.waitForTimeout(600);
@@ -157,6 +158,9 @@ const forbidden = await p2.request.get(`${BASE}/api/admin/users`);
 check(forbidden.status() === 403, "an employee cannot call admin APIs");
 const reuse = await ctx2.request.post(`${BASE}/api/auth/redeem`, { data: { token: new URL(link).searchParams.get("t"), password: "Yet another passphrase 77" }, headers: { Origin: BASE } });
 check(reuse.status() === 410, "an invitation link works only once");
+
+// AI connections (Settings) and Train Kayak AI. The provider is a stand-in on this machine: see lib/internal-ai.mjs.
+await aiChecks({ browser, page, employee: p2, BASE, OUT, EMAIL, check, totp });
 
 // Wrong TOTP and lockout behaviour
 const ctx3 = await browser.newContext();

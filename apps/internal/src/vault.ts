@@ -16,8 +16,8 @@ import { Hono } from "hono";
 import { audit } from "../../../packages/core/src/session";
 import { str } from "../../../packages/core/src/http";
 import { seal, unseal } from "../../../packages/core/src/crypto";
-import { modelFor } from "../../../packages/core/src/ai";
 import { Env, User, atLeast, uid } from "./env";
+import { hub } from "./aihub";
 import { REGISTERS } from "./people";
 import { recordUsage } from "./assistant";
 import { putEncrypted, getEncrypted, delEncrypted } from "./gdrive";
@@ -71,7 +71,8 @@ const deny = (c: any) => c.json({ error: "Only administrators can use the Docume
 
 // ------------------------------------------------------------------ OCR
 async function ocr(env: Env, type: string, mime: string, data: ArrayBuffer) {
-  if (!env.ANTHROPIC_API_KEY) throw Object.assign(new Error("Kayak AI is not connected, so OCR is unavailable. The document is stored; enter the details by hand."), { status: 503 });
+  const ai = await hub(env);
+  if (!ai.has("anthropic")) throw Object.assign(new Error("Kayak AI is not connected, so OCR is unavailable. The document is stored; enter the details by hand."), { status: 503 });
   const t = DOC_TYPES[type];
   const fields = t.fields.map((f) => `"${f.k}": "${f.l}"`).join(", ");
   const rules = [
@@ -83,9 +84,8 @@ async function ocr(env: Env, type: string, mime: string, data: ArrayBuffer) {
   ].filter(Boolean).join(" ");
   const media = mime === "application/pdf" ? { type: "document", source: { type: "base64", media_type: mime, data: b64(data) } } : { type: "image", source: { type: "base64", media_type: mime, data: b64(data) } };
   const prompt = `This is a ${t.label}. ${rules}\nAnswer with JSON only: {"fields": {${fields}}, "confidence": {"<field>": 0.0}, "legible": true, "detected_type": "", "full_aadhaar_visible": false, "notes": ""}`;
-  const model = modelFor(env, "anthropic");
-  const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 900, temperature: 0, messages: [{ role: "user", content: [media, { type: "text", text: prompt }] }] }) });
-  const j: any = await r.json().catch(() => ({}));
+  const r = await ai.claude("internal.ocr", { max_tokens: 900, temperature: 0, messages: [{ role: "user", content: [media, { type: "text", text: prompt }] }] });
+  const j = r.json, model = r.model;
   if (!r.ok) throw Object.assign(new Error(`OCR: ${j?.error?.message || r.status}`), { status: 502 });
   const text = (j.content || []).map((b: any) => b.text || "").join("");
   await recordUsage(env.DB, model, "ocr", data.byteLength / 1000, text.length);
@@ -129,7 +129,7 @@ export function qcChecks(type: string, f: Record<string, string>, conf: Record<s
 }
 
 // ------------------------------------------------------------------ the Drive
-vault.get("/meta", (c) => c.json({ types: DOC_TYPES, registers: Object.fromEntries(Object.entries(REGISTERS).map(([k, v]) => [k, v.label])), ready: !!c.env.VAULT && !!c.env.PII_ENCRYPTION_KEY, ocr: !!c.env.ANTHROPIC_API_KEY }));
+vault.get("/meta", async (c) => c.json({ types: DOC_TYPES, registers: Object.fromEntries(Object.entries(REGISTERS).map(([k, v]) => [k, v.label])), ready: !!c.env.VAULT && !!c.env.PII_ENCRYPTION_KEY, ocr: (await hub(c.env)).has("anthropic") }));
 
 vault.get("/tree", async (c) => {
   if (!admin(c)) return deny(c);
