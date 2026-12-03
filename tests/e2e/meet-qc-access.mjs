@@ -15,6 +15,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { BASE, UA, link, launch, ctx, employee, client, api, ok, note, summary, sql, sleep } from "./lib/meet.mjs";
 import { startPortal, request } from "./lib/portal.mjs";
+import { bytes, WEBM_HEAD } from "./lib/recording.mjs";
 
 const browser = await launch();
 const errs = [];
@@ -378,7 +379,8 @@ else try {
   const hostTok = link(N.private, "host", HOST_NAME, HOST);
   const asHost = (path, method, body) => request(BASE + path, { method, body, headers: { Origin: BASE, "X-Meet-Token": hostTok } });
   const rec = (await asHost(`/api/rec/${N.private}/start`, "POST")).j;
-  await asHost(`/api/rec/${N.private}/${rec.id}/1?last=1`, "PUT", Buffer.alloc(64 * 1024, 7));
+  // A recording is kept only when it starts as a video file does (WebM or MP4), so this made-up one starts as WebM.
+  await asHost(`/api/rec/${N.private}/${rec.id}/1?last=1`, "PUT", bytes(64 * 1024, 7, WEBM_HEAD));
   const fin = (await asHost(`/api/rec/${N.private}/${rec.id}/finish`, "POST")).j;
   sql(`INSERT INTO transcript (meeting_id, at, speaker, text) VALUES ('${N.private}','2026-12-01T00:00:00Z','Anuj Agarwal','The reserve price is nine crore.'); INSERT INTO minutes (meeting_id, summary, created_at) VALUES ('${N.private}','Reserve price agreed.','2026-12-01T00:00:00Z'); INSERT INTO attendance (meeting_id, peer, name, email, role, joined_at) VALUES ('${N.private}','p1','Anuj Agarwal','${HOST}','host','2026-12-01T00:00:00Z')`);
   const host = P.signIn(HOST, HOST_NAME), ria = P.signIn("ria@kayaksa.com", "Ria Mehta"), dev = P.signIn("dev@kayaksa.com", "Dev Rao"), admin = P.signIn(`admin.${tag}@kayaksa.com`, "Asha Admin", "admin"), root = P.signIn(`root.${tag}@kayaksa.com`, "Sam Super", "superadmin");
