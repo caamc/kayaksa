@@ -33,8 +33,22 @@ ${opts.outro ? `<tr><td style="font:13px/1.6 Arial,sans-serif;color:#4E6470;padd
 </table></td></tr></table></body></html>`;
 }
 
+// Staging and test set-ups must never write to real people. MAIL_ONLY_TO lists who may be written to:
+// full addresses and "@domain" entries, separated by commas. When it is set, a mail with anyone else among
+// its recipients is not sent at all, and the caller is told so. Without it nothing changes, except on
+// staging (ENVIRONMENT = "staging"), where no list means no mail.
+export interface MailLimitEnv { MAIL_ONLY_TO?: string; ENVIRONMENT?: string }
+export function mailAllowed(env: MailLimitEnv, address: string): boolean {
+  const only = String(env.MAIL_ONLY_TO || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+  if (!only.length) return env.ENVIRONMENT !== "staging";
+  const a = (/<([^<>]+)>\s*$/.exec(address)?.[1] ?? address).trim().toLowerCase(), at = a.lastIndexOf("@");
+  return at > 0 && (only.includes(a) || only.includes(a.slice(at)));
+}
+const HELD = "This is a test set-up: it sends email only to its approved test addresses. Nothing was sent.";
+
 export async function sendMail(env: MailEnv, to: string | string[], subject: string, html: string): Promise<{ sent: boolean; error?: string }> {
   if (!env.RESEND_API_KEY) return { sent: false, error: "Email is not configured." };
+  if ((Array.isArray(to) ? to : String(to || "").split(",")).some((x) => x.trim() && !mailAllowed(env as MailLimitEnv, x))) return { sent: false, error: HELD };
   // Accept a string (one address, or comma-separated) or an array; deduplicate case-insensitively.
   const parts = (Array.isArray(to) ? to : String(to || "").split(","))
     .map((s) => s.trim()).filter(Boolean);

@@ -996,7 +996,7 @@ async function startCaptions() {
       else if (!cap.voiced && cap.buf.length > 5) cap.buf = [];
     };
     S.cap = cap;
-  } catch (e) { console.warn("captions", e); capStatus("error", `Captions couldn't start on this browser (${e?.message || e}). Run the self-test at meet.kayaksa.com/selftest.`, "start"); }
+  } catch (e) { console.warn("captions", e); capStatus("error", `Captions couldn't start on this browser (${e?.message || e}). Run the self-test at ${location.host}/selftest.`, "start"); }
 }
 async function flushCaption(cap) {
   const chunks = cap.buf; cap.buf = []; cap.voiced = 0; cap.silent = 0;

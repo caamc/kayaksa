@@ -7,8 +7,9 @@
 import { Hono } from "hono";
 import { readJson, str, rateLimit } from "../../../packages/core/src/http";
 import { audit } from "../../../packages/core/src/session";
-import { modelFor, KAYAK_VOICE } from "../../../packages/core/src/ai";
+import { KAYAK_VOICE } from "../../../packages/core/src/ai";
 import { Env, User, atLeast, uid } from "./env";
+import { hub } from "./aihub";
 import { recordUsage } from "./assistant";
 import SERVICES from "../../www/public/assets/services.json";
 import SITE from "../../www/src/site-data.json";
@@ -28,19 +29,19 @@ const RULES = `${KAYAK_VOICE}
 Rules: report only facts you actually found, each with its source title and URL; prefer authoritative sources (IBEF, Statista public pages, MeitY, MCA, RBI, SEBI, PIB, ministries, industry bodies such as NASSCOM, CII and FICCI, the World Bank, IMF, company filings and annual reports, reputable business press). Never invent figures. If a figure is not available, say so. Real companies and people appear only in neutral factual reporting, never in opinion or allegation. Respond with JSON only.`;
 
 async function claude(env: Env, prompt: string, search = 0, maxTokens = 3500) {
-  const body: any = { model: modelFor(env, "anthropic"), max_tokens: maxTokens, system: RULES, messages: [{ role: "user", content: prompt }] };
+  const body: any = { max_tokens: maxTokens, system: RULES, messages: [{ role: "user", content: prompt }] };
   if (search) body.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: search }];
-  const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": env.ANTHROPIC_API_KEY!, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify(body) });
-  const j: any = await r.json().catch(() => ({}));
+  const r = await (await hub(env)).claude("internal.briefs", body);
+  const j = r.json;
   if (!r.ok) throw new Error(`Claude: ${j?.error?.message || r.status}`);
   const text = (j.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
-  await recordUsage(env.DB, body.model, "briefing", prompt.length, text.length);
+  await recordUsage(env.DB, r.model, "briefing", prompt.length, text.length);
   const a = text.search(/[\[{]/), z = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
   if (a < 0) throw new Error("Kayak AI did not return a structured answer. Run the step again.");
   return JSON.parse(text.slice(a, z + 1));
 }
 
-briefs.get("/meta", (c) => c.json({ capabilities: CAPABILITIES, ai: !!c.env.ANTHROPIC_API_KEY }));
+briefs.get("/meta", async (c) => c.json({ capabilities: CAPABILITIES, ai: (await hub(c.env)).has("anthropic") }));
 briefs.get("/", async (c) => {
   const { results } = await c.env.DB.prepare("SELECT id, kind, brand, client, industry, service, status, created_by, created_at, updated_at FROM briefs ORDER BY updated_at DESC LIMIT 200").all();
   return c.json({ briefs: results });
@@ -53,7 +54,7 @@ briefs.get("/:id", async (c) => {
 });
 briefs.post("/", async (c) => {
   const u = c.get("user");
-  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "Claude is not configured, so research cannot run." }, 503);
+  if (!(await hub(c.env)).has("anthropic")) return c.json({ error: "Claude is not configured, so research cannot run." }, 503);
   if (!(await rateLimit(c.env.DB, `brief:${u.id}`, 20, 86400))) return c.json({ error: "Twenty briefs a day is the limit." }, 429);
   const b = await readJson<any>(c, 8192);
   const kind = b.kind === "benchmark" ? "benchmark" : "briefing";

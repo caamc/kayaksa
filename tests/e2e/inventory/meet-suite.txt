@@ -1,0 +1,61 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+@mentions-only skips thread replies
+Activity badge shows the unread count
+Alt+# opens Activity
+Ctrl+/ shows keyboard shortcuts
+Ctrl+= zooms in
+Meet Studio has # controls across # sections
+a colleague can see the photo
+a member can pin a message
+a missed call shows in Activity
+a reaction shows in the author's Activity
+a wrong code is refused
+an @mention shows in Activity
+announcements reach everyone's Activity
+being added to a channel shows in Activity
+both end up in the same call room
+call history records the answered call
+callee gets a ringing call
+caller sees the calling screen
+colleagues see Busy
+dark theme applies
+everyone sees the pin
+mark all read
+non-image refused as a photo
+photo upload accepted
+pinning doesn't mark the message edited
+profile saves title, location and links
+rail has activity
+rail has calls
+rail has chat
+rail has meetings
+rail has settings
+ringing stops when the caller hangs up
+saved messages are listed
+saved messages are private
+section about opens
+section accessibility opens
+section appearance opens
+section calls opens
+section devices opens
+section general opens
+section integrations opens
+section notifications opens
+section plugins opens
+section privacy opens
+section profile opens
+section shortcuts opens
+section status opens
+section studio opens
+section updates opens
+sending a meeting to the code works
+settings has # sections
+settings sync to the account
+snapshot works
+status message and Do not disturb set
+studio look is saved for meetings
+the pinned message is marked in the conversation
+the screen joins the meeting
+the screen shows a #-digit code
+the studio preview is drawing
+unread items are highlighted
