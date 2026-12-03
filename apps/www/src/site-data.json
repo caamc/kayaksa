@@ -1232,6 +1232,46 @@
    ]
   },
   {
+   "id": "exporting-services-new-paperwork",
+   "section": "Across the Water",
+   "cluster": "international-desk",
+   "mins": 3,
+   "published_at": "2026-12-03",
+   "title": "Exporting services: the paperwork has changed",
+   "dek": "New foreign exchange regulations for exports and imports took effect on 1 October 2026. The SOFTEX form has gone, the Export Declaration Form takes its place, and a November amendment spares individuals and smaller remittances most of the filing.",
+   "body": [
+    "The Reserve Bank of India issued the Foreign Exchange Management (Export and Import of Goods and Services) Regulations in January 2026. They took effect on 1 October 2026 and replaced the export regulations of 2015. The Reserve Bank describes them as principle-based, with more decisions left to authorised dealer banks.",
+    "Two things followed in November. A second amendment was notified on 2 November and is treated as in force from 1 October. A set of frequently asked questions followed on 20 November.",
+    "## What is different for a services exporter",
+    "SOFTEX is discontinued. From 1 October 2026 a software exporter files the Export Declaration Form, the EDF, with its bank or with the Software Technology Parks of India. Units in a special economic zone file with the Development Commissioner.",
+    "The line is ₹10 lakh. A business exporting services files an EDF where an inward remittance is more than ₹10 lakh or its equivalent in foreign currency. At or below that, giving the bank the information it needs to receive and credit the payment is treated as submitting the form. For a resident individual that is so at any amount. This is what the November amendment added.",
+    "There is a clock. For software, the FAQs give thirty days from the end of the month in which the invoice was raised, and say the form must be filed before the remittance is credited. For other services they tie the form to the same thirty days or to receipt of the payment; ask your bank which applies to you. The bank may extend the time if it finds the request reasonable.",
+    "Old invoices are outside. If the invoice is dated before 1 October 2026, no EDF is needed even if the money arrives later.",
+    "## Importers of services",
+    "When a business pays for imported services, its bank makes an entry in the import monitoring system. After the amendment this applies where the invoice or contract is worth more than ₹10 lakh and the importer is not a resident individual, and the bank has five working days from receiving the details. For smaller payments the bank still collects the importer's information before it remits.",
+    "## Goods",
+    "The old waiver has ended. Goods with no realisable value are declared on the EDF at zero value, and from 1 October 2026 banks can no longer issue waiver letters.",
+    "## What to do",
+    "Ask your bank for its trade policy and its standard operating procedure; banks must now publish their policy and a summary of the procedure on their websites. Under principle-based rules, two banks may ask for different things. Sort invoices into those above and below ₹10 lakh, and make sure the larger ones have an EDF on time. Take SOFTEX out of your process notes and month-end checklists. Keep transactions begun before 1 October on the old track: the FAQs say they stay under the earlier framework.",
+    "The FAQs are guidance. Where they differ from the regulations, the regulations prevail.",
+    "Our International Desk helps exporters and Indian groups with overseas entities put these controls in place, alongside their banks and advisers."
+   ],
+   "sources": [
+    [
+     "Foreign Exchange Management (Export and Import of Goods and Services) (Second Amendment) Regulations, 2026, Notification No. FEMA 23(R)/(2)/2026-RB, 2 November 2026 (Reserve Bank of India)",
+     "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13750&Mode=0"
+    ],
+    [
+     "Reserve Bank issues the Second Amendment Regulations, press release 2026-2027/1531, 20 November 2026 (Reserve Bank of India)",
+     "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=64009"
+    ],
+    [
+     "FAQs on the Foreign Exchange Management (Export and Import of Goods and Services) Regulations, 2026, 20 November 2026 (Reserve Bank of India)",
+     "https://www.rbi.org.in/Scripts/FAQDisplay.aspx?Id=181"
+    ]
+   ]
+  },
+  {
    "id": "dpdp-six-months-to-go",
    "section": "Regulatory Radar",
    "cluster": "tax-legal-regulatory",
