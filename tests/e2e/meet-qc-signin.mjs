@@ -224,7 +224,7 @@ try {
     await NB.goto(`${BASE}/recover/${theirs}`);
     await NB.waitForSelector(".au-err", { timeout: 8000 }).catch(() => {});
     const refusal = (await NB.textContent(".au-err").catch(() => "")) || "";
-    ok(/can't be used/.test(refusal) && /different browser/.test(refusal) && (await signin(thief, c5.email, await peek(c5.secret))).status === 429, "a link somebody else asked for does not work in the client's browser, and opening it gives the attacker's browser nothing");
+    ok(/can't be used/.test(refusal) && /different browser/.test(refusal) && (await signin(thief, c5.email, await peek(c5.secret))).status === 429, "a link somebody else asked for does not work in the client's browser, and opening it gives the attacker's browser nothing [SIMULATED: mail provider stand-in]");
 
     // Then asks for their own, through the page.
     await NB.goto(`${BASE}/login`);
@@ -240,18 +240,18 @@ try {
     ok(own.length > 40 && own !== theirs && email2.to.join() === c5.email && /Meet by Kayak/.test(email2.subject) && !email2.html.includes(c5.secret), "the email goes to the account's address and carries the link, nothing else that signs anyone in [SIMULATED: mail provider stand-in]");
     await NB.goto(`${BASE}/recover/${own}`);
     await NB.waitForFunction(() => /can carry on/.test(document.querySelector(".au-ok")?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
-    ok(/can carry on/.test((await NB.textContent(".au-ok").catch(() => "")) || "") && NB.url() === `${BASE}/login`, `opened in the browser that asked, the link lets it carry on, and the token leaves the address bar (${NB.url()})`);
-    ok((await api(NB, "/api/ws/boot")).status === 401 && n(`SELECT COUNT(*) n FROM sessions WHERE user_id = '${c5.id}'`) === 1, "opening the link signs nobody in: the authenticator code is still needed");
-    ok((await NB.inputValue("#em")) === c5.email, "the form already has the email");
+    ok(/can carry on/.test((await NB.textContent(".au-ok").catch(() => "")) || "") && NB.url() === `${BASE}/login`, `opened in the browser that asked, the link lets it carry on, and the token leaves the address bar (${NB.url()}) [SIMULATED: mail provider stand-in]`);
+    ok((await api(NB, "/api/ws/boot")).status === 401 && n(`SELECT COUNT(*) n FROM sessions WHERE user_id = '${c5.id}'`) === 1, "opening the link signs nobody in: the authenticator code is still needed [SIMULATED: mail provider stand-in]");
+    ok((await NB.inputValue("#em")) === c5.email, "the form already has the email [SIMULATED: mail provider stand-in]");
     await NB.fill("#cd", await right(c5.secret));
     await NB.waitForURL((u) => u.pathname === "/app", { timeout: 10000 }).catch(() => {});
     const took = Math.round((Date.now() - started) / 1000);
     ok(NB.url() === `${BASE}/app`, `with the code from their authenticator the client is in, from a new browser, ${took} seconds after opening it: no wait is imposed on the way [SIMULATED: mail provider stand-in]`);
-    ok(n(`SELECT COUNT(*) n FROM signin_devices WHERE member_id = '${c5.id}'`) === 2 && !!(await deviceCookie(NB)), "that browser is now a known one");
+    ok(n(`SELECT COUNT(*) n FROM signin_devices WHERE member_id = '${c5.id}'`) === 2 && !!(await deviceCookie(NB)), "that browser is now a known one [SIMULATED: mail provider stand-in]");
     ok((await signin(thief, c5.email, await peek(c5.secret))).status === 429 && failed(c5.email) === 10, "and the attacker is still held: ten wrong codes reached the check, no more");
-    ok(audited("meet.signin.recovery.requested", c5.email) === 2 && audited("meet.signin.recovery.refused", c5.email) === 1 && audited("meet.signin.recovery.used", c5.email) === 1, "each request for a link, the refusal and the use are in the audit log");
+    ok(audited("meet.signin.recovery.requested", c5.email) === 2 && audited("meet.signin.recovery.refused", c5.email) === 1 && audited("meet.signin.recovery.used", c5.email) === 1, "each request for a link, the refusal and the use are in the audit log [SIMULATED: mail provider stand-in]");
     ok(n(`SELECT COUNT(*) n FROM signin_recovery WHERE id = '${sha(theirs)}'`) === 1 && n(`SELECT COUNT(*) n FROM signin_recovery WHERE id IN ('${theirs}', '${own}') OR browser IN ('${theirs}', '${own}')`) === 0
-      && n(`SELECT COUNT(*) n FROM audit_log WHERE detail LIKE '%${theirs}%' OR detail LIKE '%${own}%'`) === 0, "links are stored as hashes only, and appear in no log");
+      && n(`SELECT COUNT(*) n FROM audit_log WHERE detail LIKE '%${theirs}%' OR detail LIKE '%${own}%'`) === 0, "links are stored as hashes only, and appear in no log [SIMULATED: mail provider stand-in]");
   }
 
   // ---------------------------------------------------------------- 6
@@ -266,25 +266,25 @@ try {
     await askLink(B2, c6.email);
     const t2 = linkIn(await linkMail(c6.email, 2));
     const crossed = await useLink(B2, t1);
-    ok(t1 && t2 && elsewhere.status === 400 && crossed.status === 400 && (await signin(B2, c6.email, await peek(c6.secret))).status === 429, "a link opened in a different browser is refused, also when that browser has asked for a link of its own, and nothing is gained by trying");
+    ok(t1 && t2 && elsewhere.status === 400 && crossed.status === 400 && (await signin(B2, c6.email, await peek(c6.secret))).status === 429, "a link opened in a different browser is refused, also when that browser has asked for a link of its own, and nothing is gained by trying [SIMULATED: mail provider stand-in]");
     const first = await useLink(B1, t1), second = await useLink(B1, t1);
-    ok(first.status === 200 && first.j.tries === 5 && first.j.minutes === 15 && second.status === 400, "in the browser that asked it works once; used a second time it is refused");
-    ok((await useLink(B2, t1)).status === 400 && (await api(B1, "/api/ws/boot")).status === 401, "a used link is no good to any other browser, and using it signed nobody in");
+    ok(first.status === 200 && first.j.tries === 5 && first.j.minutes === 15 && second.status === 400, "in the browser that asked it works once; used a second time it is refused [SIMULATED: mail provider stand-in]");
+    ok((await useLink(B2, t1)).status === 400 && (await api(B1, "/api/ws/boot")).status === 401, "a used link is no good to any other browser, and using it signed nobody in [SIMULATED: mail provider stand-in]");
     const tries = [];
     for (let i = 0; i < 5; i++) tries.push(await signin(B1, c6.email, wrong(c6.secret)));
     const sixth = await signin(B1, c6.email, await peek(c6.secret));
-    ok(tries.every((r) => r.status === 401 && !r.j.wait) && sixth.status === 429 && sixth.j.restricted === true && audited("meet.signin.recovery.spent", c6.email) === 1, "the link gives that browser five tries at the code; after five wrong ones it is a new browser again, and the right code is refused");
+    ok(tries.every((r) => r.status === 401 && !r.j.wait) && sixth.status === 429 && sixth.j.restricted === true && audited("meet.signin.recovery.spent", c6.email) === 1, "the link gives that browser five tries at the code; after five wrong ones it is a new browser again, and the right code is refused [SIMULATED: mail provider stand-in]");
     await askLink(B3, c6.email);
     const t3 = linkIn(await linkMail(c6.email, 3));
     sql(`UPDATE signin_recovery SET expires_at = '${new Date(Date.now() - 1000).toISOString()}' WHERE email = '${c6.email}' AND used_at IS NULL`); // sixteen minutes on
     const late = await useLink(B3, t3);
-    ok(t3 && late.status === 400, "after 15 minutes the link is refused");
-    ok(new Set([elsewhere.j.error, crossed.j.error, second.j.error, late.j.error]).size === 1 && /Ask for a new link/.test(late.j.error), "every refusal says the same thing, and what to do next");
+    ok(t3 && late.status === 400, "after 15 minutes the link is refused [SIMULATED: mail provider stand-in]");
+    ok(new Set([elsewhere.j.error, crossed.j.error, second.j.error, late.j.error]).size === 1 && /Ask for a new link/.test(late.j.error), "every refusal says the same thing, and what to do next [SIMULATED: mail provider stand-in]");
     await askLink(B4, c6.email);
     const t4 = linkIn(await linkMail(c6.email, 4));
     const opened = await useLink(B4, t4);
     sql(`UPDATE signin_recovery SET grant_until = '${new Date(Date.now() - 1000).toISOString()}' WHERE id = '${sha(t4)}'`);
-    ok(opened.status === 200 && (await signin(B4, c6.email, await peek(c6.secret))).status === 429, "the tries a link gives last 15 minutes too");
+    ok(opened.status === 200 && (await signin(B4, c6.email, await peek(c6.secret))).status === 429, "the tries a link gives last 15 minutes too [SIMULATED: mail provider stand-in]");
     // The client's own known browser, meanwhile.
     sql(`UPDATE signin_devices SET expires_at = '${new Date(Date.now() - 1000).toISOString()}' WHERE member_id = '${c6.id}'`);
     const stale = await signin(c6.own, c6.email, await peek(c6.secret));
@@ -310,7 +310,7 @@ try {
     const ghost7 = `nobody7.${tag}@nowhere.example`, G = await page();
     const forGhost = [];
     for (let i = 0; i < 6; i++) forGhost.push(await askLink(G, ghost7));
-    ok(forGhost.map((r) => r.status).join() === "200,200,200,200,200,429" && forGhost[5].t === rest[2].t && forGhost[0].t === rest[0].t && (await mail.inbox(ghost7)).length === 0, "an email with no account gets the same answers at the same counts, and no email is sent");
+    ok(forGhost.map((r) => r.status).join() === "200,200,200,200,200,429" && forGhost[5].t === rest[2].t && forGhost[0].t === rest[0].t && (await mail.inbox(ghost7)).length === 0, "an email with no account gets the same answers at the same counts, and no email is sent [SIMULATED: mail provider stand-in]");
     ok((await signin(c7.own, c7.email, await right(c7.secret))).status === 200, "none of this touches the client's own browser, which signs in");
   }
 
