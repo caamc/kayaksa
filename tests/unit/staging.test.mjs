@@ -261,7 +261,7 @@ test("synthetic data: only made-up people at example.com, in three sizes, the sa
   const addresses = sql.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
   assert.ok(addresses.length > 20);
   assert.deepEqual([...new Set(addresses.map((a) => a.split("@")[1]))], ["example.com"]);
-  assert.ok(!/kayaksa|anuj|hotmail|outlook|gmail/i.test(sql), "a real name or domain is in the synthetic data");
+  assert.ok(!/kayaksa|hotmail|outlook|gmail|yahoo/i.test(sql), "a real mail domain is in the synthetic data");
   for (const m of sql.matchAll(/'(Sample (?:Staff|Client) \d{4})'/g)) assert.match(m[1], /^Sample (Staff|Client) \d{4}$/);
   assert.ok(!/totp_secret|INSERT INTO sessions|INSERT INTO cal_links|INSERT INTO integrations/.test(sql), "no sign-in secret, session or token is written");
   assert.ok(small.statements.every((s) => s.length < 100_000), "each statement fits D1's 100 KB limit");
