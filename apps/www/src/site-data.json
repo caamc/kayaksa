@@ -1151,6 +1151,53 @@
    ]
   },
   {
+   "id": "uae-e-invoicing-three-changes",
+   "section": "Across the Water",
+   "cluster": "international-desk",
+   "mins": 3,
+   "published_at": "2026-12-03",
+   "title": "UAE e-invoicing: three changes before go-live",
+   "dek": "The 1 January 2027 start for larger UAE businesses has not moved. An October amendment takes invoices within a tax group out of scope for two years, drops the rule that invoice data be stored in the UAE, and removes the duty to report a system failure.",
+   "body": [
+    "Last month we set out the dates for the UAE's e-invoicing system. They stand. Businesses with annual revenue of AED 50 million or more implement it from 1 January 2027. Smaller businesses must appoint an accredited service provider by 31 March 2027 and implement from 1 July 2027. Government entities follow on 1 October 2027.",
+    "The detail has changed. On 19 October 2026 the Ministry of Finance announced Ministerial Decision No. 197 of 2026, which amends last year's decision on the system (No. 243 of 2025). The Ministry says it became effective from 1 October 2026.",
+    "## Three changes",
+    "Invoices inside a tax group. Business transactions between members of the same tax group are treated as excluded transactions for 24 months, starting on 1 January 2027. A firm's note on the decision reads 'tax group' as two or more persons registered with the tax authority as one taxable person for VAT.",
+    "Where the data sits. The earlier decision required invoice data to be stored in the UAE. That requirement has been removed. Businesses must keep e-invoices, e-credit notes and the associated data for the period set by the Tax Procedures Law, and be able to give them to the Federal Tax Authority on request.",
+    "System failures. The provisions that required a business to notify the Authority of a system failure within two business days have been repealed.",
+    "The same note records a fourth point: the time allowed to issue an e-invoice becomes fourteen business days from the date of the transaction, where it was fourteen calendar days. We have that from the firm's note and not from the Ministry's announcement, so check the text of the decision.",
+    "## What it means for Indian groups",
+    "The exclusion is narrower than it sounds. It covers transactions between members of one UAE tax group. On that reading, an invoice from an Indian parent to its UAE subsidiary, or between two UAE companies that are not grouped, is not excluded. Advisers quoted in the UAE press have said more detail is needed on entities that bill both inside and outside their group.",
+    "The storage change matters to groups that run one ERP from India. On account of this decision, the invoice archive no longer has to sit in the UAE, provided it can be produced when the Authority asks. Other laws and contracts may still say where data is kept.",
+    "The exclusion lasts 24 months. Treat it as time to prepare intercompany billing, not as a permanent exemption.",
+    "## Before 1 January",
+    "For entities at or above AED 50 million, the deadline to appoint a service provider, extended earlier this year from 31 July, passed on 30 October 2026. Confirm which legal entities are in a tax group and which are not, and take out of scope only the flows that are truly inside the group. Test with real invoices and credit notes. Agree who fixes rejected invoices in the first week of January.",
+    "Our International Desk helps Indian groups organise their UAE operations and their controls. We work with your tax adviser and your technology provider on the rollout."
+   ],
+   "sources": [
+    [
+     "Ministry of Finance amends electronic invoicing regulations to ease the burden on businesses (UAE Ministry of Finance, 19 October 2026)",
+     "https://mof.gov.ae/en/news/ministry-of-finance-amends-electronic-invoicing-regulations-to-ease-the-burden-on-businesses/"
+    ],
+    [
+     "Ministry of Finance announces targeted amendments to eInvoicing system decisions (UAE Ministry of Finance, 10 May 2026)",
+     "https://mof.gov.ae/en/news/ministry-of-finance-announces-targeted-amendments-to-einvoicing-system-decisions/"
+    ],
+    [
+     "Two ministerial decisions on the scope and timelines of the electronic invoicing system (UAE Ministry of Finance, 29 September 2025)",
+     "https://mof.gov.ae/en/news/ministry-of-finance-announces-the-issuance-of-two-ministerial-decisions-on-the-scope-of-obligations-and-the-timelines-for-implementing-the-electronic-invoicing-system-2/"
+    ],
+    [
+     "Amendments to the UAE electronic invoicing system: Ministerial Decision No. 197 of 2026 (Crowe UAE, 21 October 2026)",
+     "https://www.crowe.com/ae/news/amendments-to-the-uae-electronic-invoicing-system"
+    ],
+    [
+     "UAE amends e-invoicing regulations as implementation deadline draws closer (The National, 19 October 2026)",
+     "https://thenationalnews.com/business/2026/10/19/uae-amends-e-invoicing-regulations-as-implementation-deadline-draws-closer"
+    ]
+   ]
+  },
+  {
    "id": "dpdp-six-months-to-go",
    "section": "Regulatory Radar",
    "cluster": "tax-legal-regulatory",
