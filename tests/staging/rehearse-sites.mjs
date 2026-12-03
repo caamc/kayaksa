@@ -165,7 +165,9 @@ try {
   console.log("\n━━ staff sign-in, end to end, between the two staging workers");
   r = await req(P, "/sso/meet?next=/app", { cookies: admin });
   const ticket = new URL(r.loc || "http://x/").searchParams.get("t") || "";
-  ok(r.status === 302 && r.loc.startsWith(`${MEET_AT}/auth/sso?t=`) && r.h.get("Referrer-Policy") === "no-referrer", "the staging portal hands the staff member to staging Meet, never to the live Meet", r.loc.replace(/\?t=.*/, "?t=…"));
+  ok(r.status === 302 && r.loc.startsWith(`${MEET_AT}/auth/sso?t=`), "the staging portal hands the staff member to staging Meet, never to the live Meet", r.loc.replace(/\?t=.*/, "?t=…"));
+  // The ticket rides in the address. Either policy keeps it out of the Referer header sent to another site.
+  ok(["no-referrer", "strict-origin-when-cross-origin"].includes(r.h.get("Referrer-Policy")) && r.h.get("Cache-Control") === "private, no-store", "the hand-off is not cached and does not pass the ticket on in a Referer header", `Referrer-Policy: ${r.h.get("Referrer-Policy")}; Cache-Control: ${r.h.get("Cache-Control")}`);
   const viaPortal = jar();
   r = await req(M, `/auth/sso?t=${encodeURIComponent(ticket)}&next=/app`, { cookies: viaPortal });
   ok(r.status === 302 && r.loc === "/app", "staging Meet accepts the staging portal's ticket", `${r.status} ${r.loc}`);
