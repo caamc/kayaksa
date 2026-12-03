@@ -205,6 +205,13 @@ ok((await ap.textContent("#s-devices")).includes("+91 94150 00104"), "one IMEI w
 ok(/>/.test(await ap.textContent("#s-relations")), "circular chain listed");
 ok((await ap.$$("#exs .exhibit")).length >= 25, "the exhibit library renders for the case");
 await shot(ap, "07-analytics");
+// The "Jump to" links scroll within the page. They must not change the address: the app reads the address to
+// decide which screen to show, so "#s-devices" in it would take the investigator out of the case's analysis.
+await ap.click('nav[aria-label="Jump to"] a[href="#s-devices"]');
+await ap.waitForTimeout(400);
+const jumped = await ap.evaluate(() => { const r = document.getElementById("s-devices")?.getBoundingClientRect(); return { hash: location.hash, top: r ? Math.round(r.top) : null, h: innerHeight }; });
+ok(jumped.hash === `#/case/${caseId}/analytics` && jumped.top !== null && jumped.top >= -2 && jumped.top < jumped.h, `a "Jump to" link scrolls to its section and stays on the analysis screen (address ${jumped.hash}, section ${jumped.top}px from the top)`);
+if (jumped.hash !== `#/case/${caseId}/analytics`) { await ap.goto(`${BASE}/app#/case/${caseId}/analytics`); await ap.waitForSelector("#s-location table", { timeout: 60000 }); } // so the checks below still run
 await ap.$eval("#s-exhibits", (e) => e.scrollIntoView());
 await shot(ap, "08-exhibits-light");
 // Drill-down from a chart mark to the records behind it
