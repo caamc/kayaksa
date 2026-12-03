@@ -242,7 +242,7 @@ try {
     await NB.fill("#cd", await right(c5.secret));
     await NB.waitForURL((u) => u.pathname === "/app", { timeout: 10000 }).catch(() => {});
     const took = Math.round((Date.now() - started) / 1000);
-    ok(NB.url() === `${BASE}/app`, `with the code from their authenticator the client is in, from a new browser, ${took} seconds after starting (no wait is imposed; a code works once, so the suite waits for the next one) [SIMULATED: mail provider stand-in]`);
+    ok(NB.url() === `${BASE}/app`, `with the code from their authenticator the client is in, from a new browser, ${took} seconds after opening it: no wait is imposed on the way [SIMULATED: mail provider stand-in]`);
     ok(n(`SELECT COUNT(*) n FROM signin_devices WHERE member_id = '${c5.id}'`) === 2 && !!(await deviceCookie(NB)), "that browser is now a known one");
     ok((await signin(thief, c5.email, await peek(c5.secret))).status === 429 && failed(c5.email) === 10, "and the attacker is still held: ten wrong codes reached the check, no more");
     ok(audited("meet.signin.recovery.requested", c5.email) === 2 && audited("meet.signin.recovery.refused", c5.email) === 1 && audited("meet.signin.recovery.used", c5.email) === 1, "each request for a link, the refusal and the use are in the audit log");
