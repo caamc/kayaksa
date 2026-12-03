@@ -151,6 +151,11 @@
      "navigation",
      "Crisis management and business continuity",
      "Playbooks, simulations and senior support on the day a crisis breaks."
+    ],
+    [
+     "due-diligence",
+     "Due Diligence & Background Screening Services",
+     "Background verification, due diligence from basic to enhanced-plus, ownership and network analysis, screening and asset tracing, from lawful public and consented sources."
     ]
    ],
    "questions": [
@@ -197,7 +202,7 @@
     [
      "mobile",
      "Bespoke platforms and Kayak solutions",
-     "SayUsNow, SeeCounter, NexaPair and DocuVow, and bespoke tools: thought, designed and developed in India for the world."
+     "SayUsNow, SeeCounter, NexaPair, DocuVow, Meet by Kayak and GraphIQ, and bespoke tools: thought, designed and developed in India for the world."
     ]
    ],
    "questions": [
@@ -385,6 +390,7 @@
   {
    "id": "seecounter",
    "name": "SeeCounter",
+   "status": "soon",
    "color": "#0B5654",
    "pattern": "chevron-wake",
    "icon": "brand-protection",
@@ -468,6 +474,16 @@
    "id": "nexapair",
    "name": "NexaPair",
    "site": "www.nexapair.ae",
+   "sites": [
+    [
+     "India",
+     "www.nexapair.com"
+    ],
+    [
+     "UAE and other GCC countries",
+     "www.nexapair.ae"
+    ]
+   ],
    "color": "#17807E",
    "pattern": "paddle-rhythm",
    "icon": "network",
@@ -546,7 +562,6 @@
      "Decisions on renewal or exit are taken on evidence, and records are kept."
     ]
    ],
-   "soon": "nexapair.in",
    "regulation": {
     "intro": "NexaPair is built around the rules that regulated firms in the UAE now work to. Each requirement maps to a module, a record and a piece of evidence.",
     "items": [
@@ -665,6 +680,7 @@
   {
    "id": "docuvow",
    "name": "DocuVow",
+   "status": "soon",
    "color": "#2B2680",
    "pattern": "k-lattice",
    "icon": "contract",
@@ -731,6 +747,166 @@
     [
      "Prove",
      "Each signed copy carries its proof and audit trail, ready for any dispute or audit."
+    ]
+   ]
+  },
+  {
+   "id": "meet",
+   "name": "Meet by Kayak",
+   "site": "meet.kayaksa.com",
+   "status": "soon",
+   "color": "#0E2F3C",
+   "pattern": "confluence",
+   "icon": "presentation",
+   "kind": "Meetings and collaboration platform",
+   "tagline": "One private place to meet, take notes, plan and deliver.",
+   "line": "Video meetings, chat, projects, To-Do and Planner in one private workspace for Kayak and its clients, with Kayak AI taking the notes.",
+   "intro": "Meet by Kayak brings the conversations around an engagement into one private workspace. Kayak's people and the clients they invite meet by video, see live captions in their own language, and keep chat, files, tasks and deadlines beside the meeting. Kayak staff sign in through Kayak's staff portal, clients sign in with their email and an authenticator code, and a guest can join a single meeting from an invitation link.",
+   "modules": [
+    [
+     "presentation",
+     "Meetings",
+     "Video meetings in a browser or the desktop app, with a waiting room, screen sharing, host controls and recording when the host turns it on."
+    ],
+    [
+     "globe",
+     "Live captions",
+     "Captions as people speak, shown to each person in the language they choose."
+    ],
+    [
+     "report",
+     "Notes.AI",
+     "A transcript and draft minutes after the meeting: summary, decisions and action items, for a person to check."
+    ],
+    [
+     "chat",
+     "Chat and channels",
+     "Messages, channels and files around each engagement, with each client seeing only their own conversations."
+    ],
+    [
+     "check",
+     "Projects, To-Do and Planner",
+     "A task board for every engagement, a personal to-do list and one view of due dates."
+    ],
+    [
+     "calendar",
+     "Calendar",
+     "Meetings kept in step with Outlook and Google Calendar, with invitations people can add to their own calendar."
+    ]
+   ],
+   "for": [
+    "Kayak's advisers and engagement teams",
+    "Clients invited by their Kayak team",
+    "Guests joining one meeting from an invitation link"
+   ],
+   "clusters": [
+    "technology-ai",
+    "managed-services"
+   ],
+   "how": [
+    [
+     "Invite",
+     "A Kayak employee invites the client by email, or sends a guest a link to one meeting."
+    ],
+    [
+     "Meet",
+     "People join from a browser or the desktop app. The host lets guests in from the waiting room."
+    ],
+    [
+     "Record",
+     "Captions and recording start only when the host turns them on, and everyone sees a notice."
+    ],
+    [
+     "Follow up",
+     "Notes, files and tasks stay with the engagement, ready for the next conversation."
+    ]
+   ]
+  },
+  {
+   "id": "graphiq",
+   "name": "GraphIQ",
+   "site": "graphiq.kayaksa.com",
+   "status": "soon",
+   "color": "#17807E",
+   "pattern": "paddle-rhythm",
+   "icon": "network",
+   "kind": "Call detail record analysis",
+   "tagline": "Call records, made clear.",
+   "line": "Import, standardise and analyse lawfully obtained call detail records, with link charts, timelines, maps and reports in one case file.",
+   "intro": "Kayak GraphIQ turns call detail records into a case file an investigator can work with. It reads the files operators supply, puts numbers, dates and call types into one standard form, and shows who was in contact with whom, when and from which cell. It is for lawfully obtained data only: every case records its legal basis and must be approved by a second person before any records are loaded. Its findings are analytical leads that a person must verify against the original records.",
+   "modules": [
+    [
+     "data",
+     "Import",
+     "CSV, text, XLSX, JSON, XML and HTML files, and PDFs that carry a text layer, with the column mapping shown for checking."
+    ],
+    [
+     "target",
+     "Standardise",
+     "Phone numbers, dates, durations and call types put into one form, with duplicates and invalid rows reported before anything is stored."
+    ],
+    [
+     "governance",
+     "Legal gate and approval",
+     "A case needs its legal basis, reference and authority, and a different person with the Approver role must approve it before import."
+    ],
+    [
+     "analytics",
+     "Analytics",
+     "Per-number summaries, patterns by hour and day, common numbers, handset and SIM changes, and possible meeting points."
+    ],
+    [
+     "network",
+     "Link chart",
+     "An interactive chart of who contacted whom, with filters, search and measures of how central each number is."
+    ],
+    [
+     "location",
+     "Map",
+     "Cells and movement on OpenStreetMap, where a tower list or coordinates are available, with KML export."
+    ],
+    [
+     "search",
+     "Search",
+     "Search a case by number, date, time, duration, call type, IMEI, IMSI or cell, and drill down from any chart to the records behind it."
+    ],
+    [
+     "report",
+     "Reports",
+     "Reports in PDF, XLSX, CSV, JSON and HTML. Each one says it is analytical output that needs human verification."
+    ],
+    [
+     "cybersecurity",
+     "Evidence and audit log",
+     "Original files stored encrypted with their SHA-256, a chain of custody, and a tamper-evident log of every view, search, import and export."
+    ]
+   ],
+   "for": [
+    "Investigation and forensic teams",
+    "Counsel working with court-ordered records",
+    "Companies reviewing their own telecom records",
+    "Agencies working under lawful process"
+   ],
+   "clusters": [
+    "crisis-resilience",
+    "technology-ai"
+   ],
+   "how": [
+    [
+     "Open a case",
+     "An Analyst records the legal basis. A different person with the Approver role approves the case."
+    ],
+    [
+     "Import",
+     "Files are read and standardised in the browser. The originals are kept as encrypted evidence."
+    ],
+    [
+     "Analyse",
+     "Analytics, the link chart, the map and search work on the same records."
+    ],
+    [
+     "Report",
+     "Reports carry a human-verification statement, and every step is in the audit log."
     ]
    ]
   }

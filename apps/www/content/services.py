@@ -6,10 +6,13 @@ def slug(s):
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", s.lower())).strip("-")
 
 S = []
-def svc(cluster, name, summary, overview, when, what, approach, deliverables, outcomes, s=None, note=None):
+def svc(cluster, name, summary, overview, when, what, approach, deliverables, outcomes, s=None, note=None, range=None):
     x = {"cluster": cluster, "slug": s or slug(name), "name": name, "summary": summary, "overview": overview,
          "when": when, "what": what, "approach": approach, "deliverables": deliverables, "outcomes": outcomes}
     if note: x["note"] = note
+    # range: the separate offerings inside one service, each [name, what it is and when it is used, optional [link key, link label]].
+    # The link key is a solution id ("nexapair") or "svc-" plus a service slug.
+    if range: x["range"] = range
     S.append(x)
 
 STD_APPROACH = None
@@ -268,6 +271,30 @@ svc(C, "Crisis management and business continuity",
   ["Crisis management framework", "Scenario playbooks and continuity plans", "Simulation reports", "Post-incident review"],
   ["Faster, calmer decisions under pressure", "Less damage to trust and operations", "A more resilient organisation"])
 
+svc(C, "Due Diligence & Background Screening Services",
+  "Knowing who you are hiring, onboarding, backing or buying, at the depth each decision needs.",
+  ["Before you hire, appoint, onboard, lend, invest or sign, you need to know who you are dealing with. We check people and organisations at the depth the decision calls for, from the verification of one individual to a deep review across several countries.",
+   "Our checks rely on lawful public sources, on records the subject has consented to share and on lawful enquiries where permitted. No check can be exhaustive. Findings are sourced and graded for reliability, and we say plainly what could not be verified."],
+  ["You are appointing a senior executive, director or key adviser", "You are onboarding a supplier, distributor, agent or partner", "You are about to invest in, acquire or form a joint venture with a business", "A counterparty's ownership, history or reputation is unclear", "Sanctions, anti-bribery or screening rules require checks", "You need to know what assets stand behind a party"],
+  ["Agreeing the scope and depth of each check with you before work starts", "Research in corporate registries, court and regulator records, sanctions and watch lists, and the media", "Verification with the subject's consent where personal records are involved", "Corroboration of each finding against a second source where one exists", "A source log, the limits of each check and the items left for manual verification", "Recommendations on what to do about each risk found"],
+  [["Scope", "Agree who is to be checked, why, and how deep the check should go."], ["Research", "Public records, registries, court and regulator sources, media and consented records."], ["Verify", "Corroborate each finding and grade how reliable it is."], ["Report", "Clear findings, their sources, their limits and what to do next."]],
+  ["Report with sourced findings and risk indicators", "Ownership, control and director network maps where relevant", "Source log and stated limitations", "Recommended next steps"],
+  ["Decisions made knowing who is across the table", "A record of the checks behind each decision", "Risks seen before the commitment, not after"],
+  range=[
+    ["Background verification of individuals", "Checks on a person's identity, education, employment history, directorships and public record, made with their consent. Used before you appoint, engage or rely on someone."],
+    ["Basic due diligence", "A first look at a company or person from public sources: registration, ownership, directors, litigation, regulatory record and media. Used for lower-risk relationships, or to decide whether a deeper review is needed."],
+    ["Enhanced due diligence", "A deeper review across several workstreams: ownership and control, litigation and regulatory history, business interests and reputation, with findings corroborated across sources. Used when the relationship, the sum involved or the first findings carry higher risk."],
+    ["Enhanced-plus due diligence", "A deep review across several jurisdictions, led by the questions that matter to your decision, with network mapping and lawful enquiries where permitted. Used for major transactions, complex groups and parties with a cross-border history."],
+    ["Third-party and vendor due diligence", "Risk-based checks on suppliers, distributors, agents and partners, scaled to each party's risk tier. Used at onboarding and at renewal; results can be held in NexaPair.", ["nexapair", "See NexaPair"]],
+    ["Director and common-directorship network analysis", "A map of a company's current and past directors and the other companies they sit on, drawn from company filings. Used to find undisclosed related parties, linked companies and conflicts of interest."],
+    ["Ultimate beneficial ownership and control analysis", "Tracing who ultimately owns and controls an entity through holding companies, nominees and trusts, as far as the records allow. Used for onboarding, investment and screening obligations."],
+    ["Litigation and regulatory record checks", "Searches of court, tribunal and regulator records for cases, orders and enforcement actions involving a party. Used to understand disputes, liabilities and conduct before you commit."],
+    ["Sanctions, watch-list and adverse-media screening", "Screening of names against sanctions and watch lists, and a review of press and online reporting for adverse coverage. Used at onboarding and at intervals afterwards, where sanctions or anti-bribery rules require checks."],
+    ["Asset tracing", "Fact-finding on the assets a person or entity holds or controls, from public and lawfully available records, with each finding sourced. Used in recovery, disputes and enforcement, alongside your counsel."],
+    ["Pre-employment and senior-hire screening", "Verification of a candidate's credentials, career, directorships, litigation record and reputation, with the candidate's consent. Used before an offer for a senior or sensitive role."],
+    ["Pre-transaction integrity due diligence", "An integrity profile of promoters, key managers, ownership, related parties, litigation and reputation. Used before an investment, acquisition or joint venture, alongside commercial and financial diligence.", ["svc-commercial-financial-and-integrity-due-diligence", "See deal due diligence"]],
+  ])
+
 # ---------------------------------------------------------------- Technology & AI
 C = "technology-ai"
 svc(C, "Digital and data strategy",
@@ -322,10 +349,10 @@ svc(C, "Technology due diligence for deals",
 
 svc(C, "Bespoke platforms and Kayak solutions",
   "Solutions built from our advisory work, thought, designed and developed in India for the world.",
-  ["Some problems are best solved by software that encodes good practice. Our Technology & AI team, with Kayak Technology Solutions, builds and runs platforms that grew directly out of client work: SayUsNow for ethics and compliance, SeeCounter for counterfeiting case intelligence, NexaPair for third-party risk and DocuVow for e-signatures.",
+  ["Some problems are best solved by software that encodes good practice. Our Technology & AI team, with Kayak Technology Solutions, builds and runs platforms that grew directly out of client work: SayUsNow for ethics and compliance, SeeCounter for counterfeiting case intelligence, NexaPair for third-party risk, DocuVow for e-signatures, Meet by Kayak for meetings with clients and GraphIQ for call record analysis.",
    "We also design bespoke tools for clients whose processes deserve more than spreadsheets, and support them in production."],
   ["Your compliance or risk process runs on email and spreadsheets", "You want a proven platform with advisers behind it", "You need a bespoke tool built to your process", "You want to digitise a manual control"],
-  ["Deployment of SayUsNow, SeeCounter, NexaPair and DocuVow", "Configuration to your policies and workflows", "Bespoke tool design and development", "Integration with your existing systems", "Hosting, support and continuous improvement"],
+  ["Deployment of Kayak's solutions as each becomes available", "Configuration to your policies and workflows", "Bespoke tool design and development", "Integration with your existing systems", "Hosting, support and continuous improvement"],
   [["Understand", "Your process and the outcome you need."], ["Configure or build", "Platform set-up or bespoke development."], ["Launch", "Training, data migration and go-live."], ["Support", "Ongoing improvement with our advisers."]],
   ["Configured platform or bespoke tool", "User training and guides", "Integration and data migration", "Support and improvement plan"],
   ["Faster, more consistent processes", "Better evidence and audit trails", "Technology backed by advisory experience"], s="kayak-solutions")

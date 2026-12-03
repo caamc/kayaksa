@@ -4,7 +4,7 @@
 const DATA = JSON.parse(document.getElementById("site-data").textContent);
 [DATA.logos, DATA.services] = await Promise.all([
   fetch("/assets/logos.json").then((r) => r.json()).catch(() => ({})),
-  fetch("/assets/services.json?v=3").then((r) => r.json()).catch(() => []),
+  fetch("/assets/services.json?v=4").then((r) => r.json()).catch(() => []),
 ]);
 const FLAGS = DATA.flags || {};
 const CFG = DATA.config || {};
@@ -24,14 +24,23 @@ const svcAt = (cid, i) => svcOf(cid)[i];
 const SOLUTIONS_LINE = "Thought, Designed and Developed in India for the World";
 let _lgu = 0;
 const LG = (id, v) => (DATA.logos[id]?.[v] || `<span class="lgo-fallback">${esc(T[id]?.name || id)}</span>`).replaceAll("__U__", "u" + (++_lgu));
-const pmark = (t, big = false) => `<span class="pmark${big ? " big" : ""}" style="--c:${t.color}"><span class="pm">${LG(t.id, "mark")}</span>${esc(t.name)}</span>`;
+// A solution is live unless site-data.json gives it "status": "soon". The tag is drawn here and nowhere else:
+// remove that one field from a solution and its tag, its wording and its buttons all change to the live ones.
+const isSoon = (t) => t.status === "soon";
+const soonTag = (t) => (isSoon(t) ? `<span class="soon-tag">Coming Soon</span>` : "");
+// Where a solution lives: one address, or several with a label each (NexaPair has one for India and one for the UAE).
+const sitesOf = (t) => t.sites || (t.site ? [["", t.site]] : []);
+const bare = (h) => h.replace(/^www\./, "");
+const enquiry = (t) => (isSoon(t) ? `${t.name} (coming soon)` : `${t.name} demo`);
+const SHORT = { "UAE and other GCC countries": "UAE and GCC" };
+const pmark = (t, big = false) => `<span class="pmark${big ? " big" : ""}" style="--c:${t.color}"><span class="pm">${LG(t.id, "mark")}</span>${esc(t.name)}${soonTag(t)}</span>`;
 const PH = (slot) => (DATA.photos && DATA.photos[slot]) || null;
 const realMods = (t) => t.modules.filter((m) => !m[2].startsWith("["));
 function toolCard(t) {
   const extra = t.modules.length - realMods(t).length;
   const top = `<div class="plate" style="--c:${t.color}">${LG(t.id, "card")}</div>`;
   return `<a class="tcard" href="#${t.id}">${top}
-  <div class="body">${pmark(t)}<p>${esc(t.line)}</p><div class="mods">${realMods(t).map((m) => `<span>${esc(m[1])}</span>`).join("")}${extra ? `<span>+${extra} more</span>` : ""}</div><span class="textlink">Explore ${esc(t.name)} ${arrow}</span>${t.site ? `<small class="tsite">${esc(t.site.replace("www.", ""))}${t.soon ? ` · ${esc(t.soon)} coming soon` : ""}</small>` : ""}</div></a>`;
+  <div class="body">${pmark(t)}<p>${esc(t.line)}</p><div class="mods">${realMods(t).map((m) => `<span>${esc(m[1])}</span>`).join("")}${extra ? `<span>+${extra} more</span>` : ""}</div><span class="textlink">Explore ${esc(t.name)} ${arrow}</span>${sitesOf(t).length ? `<small class="tsite">${sitesOf(t).map(([l, h]) => `${l ? esc(SHORT[l] || l) + ": " : ""}${esc(bare(h))}`).join(" · ")}</small>` : ""}</div></a>`;
 }
 const moreTools = `<div class="tcard more"><div class="body">${ic("plus", "ico big")}<h3>More Kayak Solutions</h3><p>Further tools are in development across our six clusters. Tell us the problem you would like a tool to solve.</p><a class="textlink" href="#contact" data-cluster="technology-ai">Talk to the Technology &amp; AI team ${arrow}</a></div></div>`;
 const toolsGrid = (list = DATA.tools, more = true) => `<div class="tgrid">${list.map(toolCard).join("")}${more ? moreTools : ""}</div>`;
@@ -249,7 +258,11 @@ ${x.note ? `<section class="sec tight"><div class="wrap"><aside class="legal-not
   <div class="sec-head"><div><span class="eyebrow">What we do</span><h2>The work, in detail</h2></div></div>
   <ol class="svc-what">${x.what.map((w, i) => `<li><span class="n">${String(i + 1).padStart(2, "0")}</span><p>${esc(w)}</p></li>`).join("")}</ol>
 </div></section>
-<section class="sec"><div class="wrap">
+${x.range ? `<section class="sec" id="range" style="--c:${c.color}"><div class="wrap">
+  <div class="sec-head"><div><span class="eyebrow">The full range</span><h2>${x.range.length} services, one standard of evidence</h2><p class="lead">Take one check or combine several. Each is scoped with you before work starts.</p></div></div>
+  <div class="modgrid" style="--n:3">${x.range.map((r) => `<article class="svc-card"><h3>${esc(r[0])}</h3><p>${esc(r[1])}</p>${r[2] ? `<a class="textlink" href="#${esc(r[2][0])}">${esc(r[2][1])} ${arrow}</a>` : ""}</article>`).join("")}</div>
+</div></section>` : ""}
+<section class="sec${x.range ? " alt" : ""}"><div class="wrap">
   <div class="sec-head"><div><span class="eyebrow">How we work</span><h2>Four strokes, start to finish</h2><p class="lead">The same senior team leads every stroke, and stays until the result is in place.</p></div></div>
   ${strokes(x.approach.map((a, i) => [["Diagnose", "Decide", "Deliver", "Sustain"][i], a[0], a[1]]))}
 </div></section>
@@ -307,15 +320,15 @@ const ctaBand = (title, cid = "", label = "Contact us") => `<section class="band
   <a class="btn btn-saffron" href="#contact" data-cluster="${cid}">${label} ${arrow}</a></div></section>`;
 
 P.tool = (t) => {
-  const other = DATA.tools.filter((x) => x.id !== t.id);
+  const other = DATA.tools.filter((x) => x.id !== t.id), soon = isSoon(t);
   return `
-<section class="phero colored" style="--c:${t.color};--p:var(--pc-${t.id});--ps:var(--ps-${t.id})"><div class="wrap">
+<section class="phero colored" style="--c:${t.color};--p:var(--pc-${t.id},var(--pc-technology-ai));--ps:var(--ps-${t.id},var(--ps-technology-ai))"><div class="wrap">
   ${crumbs([["Kayak Solutions", "tools"], [t.name]])}
   <div class="thead"><div>
   <div style="margin-top:22px" class="hico">${ic(t.icon)}</div>
-  <span class="eyebrow">${esc(t.kind)}</span>
+  <span class="eyebrow">${esc(t.kind)}</span>${soonTag(t)}
   <h1 style="margin-top:8px">${esc(t.name)}</h1>${t.tagline ? `<p class="serif" style="font-style:italic;font-size:var(--step2);margin:-6px 0 10px">${esc(t.tagline)}</p>` : ""}<p class="lead">${esc(t.line)}</p>
-  <div class="ctas" style="display:flex;flex-wrap:wrap;gap:12px;margin-top:28px"><a class="btn btn-saffron" href="#contact" data-cluster="${t.id}">Request a demo ${arrow}</a><a class="btn btn-ghost" style="color:#fff" href="#${t.id}" data-scroll="modules">See the modules</a>${t.site ? `<a class="btn btn-ghost" style="color:#fff" href="https://${t.site}" target="_blank" rel="noopener">Visit ${esc(t.site.replace("www.", ""))} ${ic("external-link")}</a>` : ""}${t.soon ? `<span class="btn btn-ghost" style="color:#fff;opacity:.75;cursor:default">${esc(t.soon)} · coming soon</span>` : ""}</div>
+  <div class="ctas" style="display:flex;flex-wrap:wrap;gap:12px;margin-top:28px">${soon ? "" : `<a class="btn btn-saffron" href="#contact" data-cluster="${t.id}">Request a demo ${arrow}</a>`}<a class="btn btn-ghost" style="color:#fff" href="#${t.id}" data-scroll="modules">See the modules</a>${sitesOf(t).map(([l, h]) => `<a class="btn btn-ghost" style="color:#fff" href="https://${h}" target="_blank" rel="noopener">${l ? `${esc(l)}: ${esc(bare(h))}` : `${soon ? "Read about it at" : "Visit"} ${esc(bare(h))}`} ${ic("external-link")}</a>`).join("")}</div>${soon ? `<p class="soon-note">${esc(t.name)} is not open to new customers yet. <a href="#contact" data-cluster="${t.id}">Tell us you are interested</a> and we will write to you when it is.</p>` : ""}
   </div><figure class="tplate">${LG(t.id, "full")}<button type="button" class="replay" data-replay aria-label="Replay the ${esc(t.name)} logo animation">${ic("timeline")} Replay</button></figure></div>
 </div></section>
 <section class="sec"><div class="wrap intro-grid" style="--c:${t.color}">
@@ -337,7 +350,7 @@ ${resSection(t)}
   <div><span class="eyebrow">Backed by our services</span><div class="chips" style="margin-top:14px">${t.clusters.map((id) => `<a class="chip" href="#${id}" style="--c:${C[id].color}"><i></i>${esc(C[id].name)}</a>`).join("")}</div></div>
   <div><span class="eyebrow">Other Kayak tools</span><div style="margin-top:14px">${toolsGrid(other, true)}</div></div>
 </div></section>
-${ctaBand(`See ${t.name} in action`, t.id, "Request a demo")}`;
+${soon ? ctaBand(`${t.name} is coming soon`, t.id, "Tell us you are interested") : ctaBand(`See ${t.name} in action`, t.id, "Request a demo")}`;
 };
 
 function vatSection(t) {
@@ -372,7 +385,7 @@ P.tools = () => `
 <section class="phero colored" style="--c:${C["technology-ai"].color};--p:var(--pc-technology-ai);--ps:var(--ps-technology-ai)"><div class="wrap">
   ${crumbs([["Kayak Solutions"]])}
   <span class="eyebrow" style="color:#F5C46D;display:block;margin-top:18px">${SOLUTIONS_LINE}</span>
-  <h1>Kayak Solutions</h1><p class="lead">Platforms born of our advisory practice, for ethics and compliance, case intelligence, third-party risk and e-signatures.</p>
+  <h1>Kayak Solutions</h1><p class="lead">Platforms born of our advisory practice, for ethics and compliance, case intelligence, third-party risk, e-signatures, meetings and call record analysis.</p>
 </div></section>
 <section class="sec"><div class="wrap">${toolsGrid()}</div></section>
 <section class="sec alt"><div class="wrap">
@@ -516,7 +529,7 @@ P.careers = () => `
     <div class="scam-body">
       <p class="scam-eye">Fraud warning · Please read before applying</p>
       <h2 id="scam-head">Kayak never charges a candidate, ever.</h2>
-      <p>If anyone asks you to pay a fee, deposit, training charge, security amount, laptop fee or anything else to apply for or accept a role with <b>Kayak Strategic Advisors Private Limited</b>, <b>Kayak Technology Solutions</b>, <b>Kayak Innovations (OPC) Private Limited</b>, or any of our products — <b>SayUsNow</b>, <b>DocuVow</b>, <b>NexaPair</b>, <b>SeeCounter</b>, <b>Qriocity</b> — that message is fraudulent. Do not pay. Do not share bank, UPI, OTP, PAN or Aadhaar details with anyone claiming to recruit on our behalf outside the channels listed below.</p>
+      <p>If anyone asks you to pay a fee, deposit, training charge, security amount, laptop fee or anything else to apply for or accept a role with <b>Kayak Strategic Advisors Private Limited</b>, <b>Kayak Technology Solutions</b>, <b>Kayak Innovations (OPC) Private Limited</b>, or any of our products — <b>SayUsNow</b>, <b>DocuVow</b>, <b>NexaPair</b>, <b>SeeCounter</b>, <b>Meet by Kayak</b>, <b>GraphIQ</b>, <b>Qriocity</b> — that message is fraudulent. Do not pay. Do not share bank, UPI, OTP, PAN or Aadhaar details with anyone claiming to recruit on our behalf outside the channels listed below.</p>
       <ul class="scam-list">
         <li>${ic("check")}<span>Every genuine Kayak role is listed on <a href="/careers#roles">kayaksa.com/careers</a> and on our verified <a href="https://www.linkedin.com/company/kayaksa/" rel="noopener">LinkedIn page</a>.</span></li>
         <li>${ic("check")}<span>Our recruiters write only from <b>@kayaksa.com</b>. We never use Gmail, Yahoo, Outlook, WhatsApp-only numbers, or free domains that look similar to ours.</span></li>
@@ -572,7 +585,7 @@ ${(DATA.careers.jobs || []).length ? `<section class="sec" id="roles"><div class
     <article class="life-card" style="--bgi:url(/assets/life/teams.jpg)"><div class="life-txt">${ic("human-resources")}<h3>Small, senior teams</h3><p>Partners and directors stay on the engagement from scoping to result. No layers between you and the problem.</p></div></article>
     <article class="life-card" style="--bgi:url(/assets/life/clusters.jpg)"><div class="life-txt">${ic("network")}<h3>Six clusters, one craft</h3><p>Strategy, Investigations, Risk, Governance, Transactions, Technology — move across them when the question needs it.</p></div></article>
     <article class="life-card" style="--bgi:url(/assets/life/evidence.jpg)"><div class="life-txt">${ic("due-diligence")}<h3>Evidence, then opinion</h3><p>We read the record before we offer a view. The craft is in the reading, not the closing slide.</p></div></article>
-    <article class="life-card" style="--bgi:url(/assets/life/craft.jpg)"><div class="life-txt">${ic("technology")}<h3>Craft, built on technology</h3><p>Kayak Technology Solutions carries the build. SayUsNow, DocuVow, NexaPair, SeeCounter, Qriocity — real products behind the advisory.</p></div></article>
+    <article class="life-card" style="--bgi:url(/assets/life/craft.jpg)"><div class="life-txt">${ic("technology")}<h3>Craft, built on technology</h3><p>Kayak Technology Solutions carries the build. SayUsNow, DocuVow, NexaPair, SeeCounter, Meet by Kayak, GraphIQ, Qriocity — real products behind the advisory.</p></div></article>
     <article class="life-card" style="--bgi:url(/assets/life/cities.jpg)"><div class="life-txt">${ic("location")}<h3>Mumbai and Thane</h3><p>Two offices, one bench. Hybrid working, with the week scheduled so the people on an engagement can meet in person when the work needs it.</p></div></article>
     <article class="life-card" style="--bgi:url(/assets/life/partnerships.jpg)"><div class="life-txt">${ic("partnership")}<h3>Partnerships that last</h3><p>Client relationships measured in years, not quarters. You will see the same questions mature over several engagements.</p></div></article>
   </div>
@@ -656,7 +669,7 @@ P.contact = () => `
   <form class="js-form" id="contactForm" novalidate data-kind="contact"><div class="formgrid">
     ${field("f-name", "Full name", "text", true, "name")}${field("f-org", "Organisation", "text", true, "organization")}
     ${field("f-email", "Work email", "email", true, "email")}${field("f-phone", "Phone", "tel", false, "tel")}
-    ${selectField("f-cluster", "Which area is closest to your question?", DATA.clusters.map((c) => c.name).concat(DATA.tools.map((t) => `${t.name} demo`), ["Not sure yet"]), true)}
+    ${selectField("f-cluster", "Which area is closest to your question?", DATA.clusters.map((c) => c.name).concat(DATA.tools.map(enquiry), ["Not sure yet"]), true)}
     <div class="field full"><label for="f-msg">Your question</label><textarea id="f-msg" name="msg" required placeholder="Please do not include confidential details at this stage. We will agree a non-disclosure agreement before detailed discussions."></textarea><span class="err" aria-live="polite"></span></div>
     <div class="field full"><label class="check"><input id="f-consent" type="checkbox" required> I agree that Kayak may use these details to respond to my enquiry, as described in the privacy notice.</label><span class="err" aria-live="polite"></span></div>
     <div class="field full"><button class="btn btn-primary" type="submit" style="justify-self:start">Send enquiry ${arrow}</button></div>
@@ -805,7 +818,7 @@ function route() {
   if (pendingCluster && C[pendingCluster]) {
     const sel = $("#f-cluster"); if (sel) sel.value = C[pendingCluster].name;
   } else if (pendingCluster && T[pendingCluster]) {
-    const sel = $("#f-cluster"); if (sel) sel.value = `${T[pendingCluster].name} demo`;
+    const sel = $("#f-cluster"); if (sel) sel.value = enquiry(T[pendingCluster]);
   }
   pendingCluster = null;
 }
@@ -1081,11 +1094,11 @@ function finishPendingApply() {
 
 /* ---------- Search ---------- */
 const INDEX = [
-  ...[["Services", "services", "Six clusters, one lead partner"], ["Industries", "industries", "Wide industry and sector exposure"], ["Confluence", "insights", "Our monthly magazine"], ["About us", "about", "Who we are, values and standards"], ["Careers", "careers", "Join the founding team"], ["Kayak Solutions", "tools", "SayUsNow, SeeCounter, NexaPair and DocuVow"], ["Contact us", "contact", "Start a confidential conversation"], ["Kayak tools", "technology-ai", "SayUsNow, SeeCounter and NexaPair"]].map((p) => ({ t: p[0], s: p[2], h: p[1], g: "Pages", i: "website" })),
+  ...[["Services", "services", "Six clusters, one lead partner"], ["Industries", "industries", "Wide industry and sector exposure"], ["Confluence", "insights", "Our monthly magazine"], ["About us", "about", "Who we are, values and standards"], ["Careers", "careers", "Join the founding team"], ["Kayak Solutions", "tools", DATA.tools.map((t) => t.name).join(", ")], ["Contact us", "contact", "Start a confidential conversation"], ["Kayak tools", "technology-ai", "Bespoke platforms and Kayak's own solutions"]].map((p) => ({ t: p[0], s: p[2], h: p[1], g: "Pages", i: "website" })),
   ...DATA.clusters.map((c) => ({ t: c.name, s: c.line, h: c.id, g: "Services", i: c.icon })),
   ...DATA.clusters.flatMap((c) => c.services.map((s) => ({ t: s[1], s: c.name, h: c.id, g: "Services", i: s[0], k: s[2] }))),
   ...(DATA.services || []).map((x) => ({ t: x.name, s: C[x.cluster]?.name || "", h: "svc-" + x.slug, g: "Services", i: "target", k: x.summary + " " + x.what.join(" ") })),
-  ...DATA.tools.map((t) => ({ t: t.name, s: t.kind, h: t.id, g: "Kayak Solutions", i: t.icon, k: t.line + " " + t.modules.map((m) => m[1]).join(" ") })),
+  ...DATA.tools.map((t) => ({ t: t.name, s: t.kind + (isSoon(t) ? " · Coming soon" : ""), h: t.id, g: "Kayak Solutions", i: t.icon, k: t.line + " " + t.modules.map((m) => m[1]).join(" ") })),
   ...DATA.tools.flatMap((t) => realMods(t).map((m) => ({ t: `${t.name} ${m[1]}`, s: m[2], h: t.id, sc: "modules", g: "Kayak tools", i: m[0] }))),
   ...DATA.groups.flatMap((g) => g.members.map((m) => ({ t: m.name, s: g.name, h: "industries", sc: "g-" + g.id, g: "Industries", ind: m.slug }))),
   ...DATA.articles.map((a) => ({ t: a.title, s: `${a.section} · Confluence`, h: "insight-" + a.id, g: "Insights", i: "report", k: a.dek })),
