@@ -35,31 +35,43 @@ console.log("Invitations and authenticator sign-in");
   ok((await login(totp(chk.j.secret))).status === 401, "a code that was already used cannot be used again");
 
   console.log("Guessing the six-digit code");
+  // Since December 2026 wrong codes no longer pause the email for everybody until the next day (anyone who
+  // knew the email could lock the client out). They are counted per kind of browser: here, someone who knows
+  // only the email, in a browser the client has never used. tests/e2e/meet-qc-signin.mjs has the rest.
   tenMinutesLater();
-  let wrong = 0, last;
-  for (let i = 0; i < 9; i++) { last = await login(String(100000 + i)); if (last.status === 401) wrong++; else break; }
-  ok(wrong === 8 && last.status === 429 && !last.j.paused, "after eight wrong codes in ten minutes, sign-in for that email waits ten minutes");
-  tenMinutesLater(); // an attacker simply waits and carries on
-  const tenth = await login("300000");
-  const eleventh = await login("300001");
-  ok(tenth.status === 401 && eleventh.status === 429 && eleventh.j.paused === true && /paused until tomorrow/.test(eleventh.j.error), "after ten wrong codes in a day, sign-in for that email is paused until the next day");
+  const stranger = await (await ctx(browser)).newPage(); await stranger.goto(`${BASE}/login`);
+  const guess = (code, as = email) => api(stranger, "/api/auth/login", "POST", { email: as, code });
+  const anHourLater = (as) => sql(`UPDATE signin_throttle SET last_at = last_at - 3600000 WHERE key = 'new:${as}'; DELETE FROM rate_limits WHERE key LIKE 'login:%'`);
+  // The same fifteen attempts for any email: nine at once, then one after each wait, then one more.
+  const trial = async (as) => {
+    const rs = [];
+    for (let i = 0; i < 9; i++) rs.push(await guess(String(100000 + i), as));
+    for (let i = 0; i < 5; i++) { anHourLater(as); rs.push(await guess(String(200000 + i), as)); } // someone guessing simply waits and carries on
+    rs.push(await guess("300001", as));
+    return rs;
+  };
+  const marks = (rs) => rs.map((r) => `${r.status}${r.j?.wait ? "w" : ""}${r.j?.restricted ? "r" : ""}${/ten minutes/.test(r.j?.error || "") ? "t" : ""}`).join(" ");
+  const real = await trial(email);
+  ok(real.slice(0, 5).every((r) => r.status === 401) && real[5].status === 429 && real[5].j.wait > 0 && Number(real[5].h["retry-after"]) === real[5].j.wait && /Wait \d+ seconds/.test(real[5].j.error), `after five wrong codes the next try must wait, and is told how long (${real[5].j.error})`);
+  ok(real[8].status === 429 && /ten minutes/.test(real[8].j.error), "more than eight attempts in ten minutes for one email are still told to wait ten minutes");
+  ok(real[13].status === 401 && real[14].status === 429 && real[14].j.restricted === true && !("paused" in real[14].j), "after ten wrong codes in a day, browsers the client has never used are held for that email");
   const good = () => totp(chk.j.secret, Date.now() + 30_000);
-  ok((await login(good())).status === 429, "while it is paused, even the right code is refused (so guessing gains nothing)");
+  ok((await guess(good())).status === 429, "while they are held, even the right code is refused from such a browser (so guessing gains nothing)");
   ok(n(`SELECT COUNT(*) n FROM security_events WHERE kind = 'signin.guessing' AND detail LIKE '%${email}%'`) === 1, "Kayak is alerted once, as a high-severity security event");
-  ok(n(`SELECT COUNT(*) n FROM audit_log WHERE action = 'meet.signin.paused' AND detail LIKE '%${email}%'`) === 1 && n(`SELECT COUNT(*) n FROM audit_log WHERE action = 'meet.signin.failed' AND detail LIKE '%${email}%'`) >= 10, "every failed sign-in, and the pause, is in the audit log");
+  ok(n(`SELECT COUNT(*) n FROM audit_log WHERE action = 'meet.signin.restricted' AND detail LIKE '%${email}%'`) === 1 && n(`SELECT COUNT(*) n FROM audit_log WHERE action = 'meet.signin.failed' AND detail LIKE '%${email}%'`) >= 10, "every failed sign-in, and the start of the restriction, is in the audit log");
   // An address with no account behaves the same, so the answers never reveal who has an account.
   tenMinutesLater();
-  const ghost = `nobody.${tag}@nowhere.example`; const seen = [];
-  for (let i = 0; i < 12; i++) { const r = await login(String(400000 + i), ghost); seen.push(r.status + (r.j?.paused ? "p" : "")); if (i === 7) tenMinutesLater(); }
-  ok(seen.slice(0, 10).every((s) => s === "401") && seen[10] === "429p", `an email with no account gets exactly the same answers (${seen.join(" ")})`);
-  // The next day (UTC) the count starts again; a correct sign-in clears it.
-  sql(`UPDATE rate_limits SET window = window - 1 WHERE key = 'codefail:${email}'`); tenMinutesLater();
+  const ghost = `nobody.${tag}@nowhere.example`;
+  const unreal = await trial(ghost);
+  ok(marks(unreal) === marks(real) && marks(real) === "401 401 401 401 401w 429w 429w 429w 429t 401w 401w 401w 401w 401 429r", `an email with no account gets exactly the same answers (${marks(unreal)})`);
+  // The next day (UTC) the count starts again.
+  sql(`UPDATE signin_throttle SET day = day - 1 WHERE key = 'new:${email}'`); tenMinutesLater();
   // …through the sign-in page itself, opened with a forwarding address that points at another site.
   const lp = await (await ctx(browser)).newPage(); await lp.goto(`${BASE}/login?next=//evil.example/x`);
   await lp.click('[data-t="client"]'); await lp.fill("#em", email); await lp.fill("#cd", good());
   await lp.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 10000 }).catch(() => {});
   ok(lp.url() === `${BASE}/app`, `the next day the right code signs the client in, and the page goes to the workspace, never to another site (${lp.url()})`);
-  ok(n(`SELECT COUNT(*) n FROM rate_limits WHERE key = 'codefail:${email}'`) === 0, "a correct sign-in clears the count of wrong codes");
+  ok(n(`SELECT COUNT(*) n FROM signin_throttle WHERE key = 'new:${email}' AND n > 0`) === 0, "a right code is not counted as a wrong one");
   const emp = await login("123456", "anuj@kayaksa.com");
   ok(emp.status === 400 && emp.j.sso === true, "a Kayak employee's email on the client form is pointed to Kayak Internal");
 

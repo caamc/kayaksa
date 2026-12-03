@@ -12,6 +12,7 @@ a host cannot remove another host
 a line a participant's browser made up is not shown as a caption or written to the transcript
 a line signed for one person cannot be used by another
 a meeting address that doesn't exist says so
+a message on its way when a connection is cut is not passed on to the closed connection
 a signed line whose words were changed is refused
 an admitted guest whose connection drops for a moment returns straight to the meeting
 an expired invitation link says so
@@ -49,6 +50,7 @@ the host sees the guest again without admitting them a second time
 the host sees who is waiting; people in the waiting room cannot post into the meeting
 the meeting is recorded as ended, with its peak attendance
 the other person still sees the shared screen
+the page whose connection was cut while it was sending reconnects by itself
 the presenter still shows as presenting on their own screen
 the presenter's raised hand is still shown
 the question shows as Anonymous on screen

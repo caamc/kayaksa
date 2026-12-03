@@ -136,3 +136,9 @@ rotator(document.getElementById("switcher"));
   }, { threshold: 0.2 });
   vids.forEach((v) => { v.removeAttribute("autoplay"); io.observe(v); });
 })();
+
+// Desktop app downloads. The page as written offers none; the buttons and links marked data-desktop-dl
+// come back only when the one switch in desktop-release.js says "open".
+import("/assets/desktop-release.js").then((m) => {
+  if (m.desktopDownloadsOpen()) document.querySelectorAll("[data-desktop-dl]").forEach((el) => (el.hidden = false));
+}).catch(() => {});

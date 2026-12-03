@@ -27,6 +27,7 @@ set). The report is written to `tests/migration/out/report.json`.
 | `0010_more_games.sql` | Rebuilds the Kayakers table to allow seven more games (copy, drop, rename). |
 | `0011_channels_plus.sql` | Pinned messages, saved messages, per-conversation notification level, a "last changed" time on messages. |
 | `0012_qc_fixes.sql` | See below. |
+| `0016_caption_segments.sql` | Adds to each caption line the identity of the piece of speech it came from (`seg`) and the piece's number (`seq`), a rule that a meeting's transcript holds one line for a piece, and an index for reading a transcript by when lines were spoken. Adds only: existing lines are not touched and stay outside the rule. Harmless to leave if the code is rolled back. |
 
 Migrations after 0012 are added by other pieces of work. Each one needs a line here, and the rehearsal
 applies and checks every file it finds in `apps/meet/migrations`.

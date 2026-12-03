@@ -6,6 +6,7 @@
 const fs = require("fs");
 const path = require("path");
 const { app } = require("electron");
+const { validSetting } = require("./guard");
 
 const DEFAULTS = {
   // General
@@ -52,7 +53,22 @@ const DEFAULTS = {
   mainLabel: "Main account",
 };
 
-const POLICY_KEYS = new Set(Object.keys(DEFAULTS).concat(["server", "allowSignOut", "disableUpdates"]));
+// A policy file may also set these. `server` and `sso` are checked again in main.js: the installed app
+// only ever accepts one of Kayak's own addresses.
+const POLICY_ONLY = { server: "string", sso: "string", allowSignOut: "boolean", disableUpdates: "boolean" };
+/** Keep only the settings that exist and whose value fits its rule (guard.js). Used for what a page
+ *  sends, for the file on disk and for the policy file alike, so a damaged or edited file cannot put
+ *  a value of the wrong kind into the app. */
+function clean(raw, policy = false) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (policy && k in POLICY_ONLY) { if (typeof v === POLICY_ONLY[k] && String(v).length <= 200) out[k] = v; continue; }
+    if (!(k in DEFAULTS) || !validSetting(k, v)) continue;
+    out[k] = k === "shortcuts" ? pickStrings(v) : v;
+  }
+  return out;
+}
 
 function policyPath() {
   if (process.platform === "win32") return path.join(process.env.ProgramData || "C:\\ProgramData", "Kayak", "Meet", "policy.json");
@@ -67,10 +83,8 @@ function readJson(file) {
 class Store {
   constructor() {
     this.file = path.join(app.getPath("userData"), "settings.json");
-    const raw = readJson(policyPath());
-    this.policy = {};
-    for (const [k, v] of Object.entries(raw)) if (POLICY_KEYS.has(k)) this.policy[k] = v;
-    this.user = readJson(this.file);
+    this.policy = clean(readJson(policyPath()), true);
+    this.user = clean(readJson(this.file));
     this.listeners = new Set();
   }
   get all() {
@@ -81,19 +95,18 @@ class Store {
   get(key) { return this.all[key]; }
   locked() { return Object.keys(this.policy); }
   set(patch) {
-    const clean = {};
-    for (const [k, v] of Object.entries(patch || {})) {
-      if (!(k in DEFAULTS) || k in this.policy) continue;     // unknown or locked by policy
-      if (typeof v !== typeof DEFAULTS[k]) continue;           // keep types honest
-      clean[k] = k === "shortcuts" ? { ...this.all.shortcuts, ...pickStrings(v) } : v;
+    const ok = clean(patch);                                   // unknown settings and values of the wrong kind are dropped
+    for (const k of Object.keys(ok)) {
+      if (k in this.policy) delete ok[k];                      // locked by policy
+      else if (k === "shortcuts") ok[k] = { ...this.all.shortcuts, ...ok[k] };
     }
-    this.user = { ...this.user, ...clean };
+    this.user = { ...this.user, ...ok };
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       fs.writeFileSync(this.file + ".tmp", JSON.stringify(this.user, null, 2));
       fs.renameSync(this.file + ".tmp", this.file);
     } catch (e) { console.error("Could not save settings", e); }
-    for (const fn of this.listeners) fn(this.all, clean);
+    for (const fn of this.listeners) fn(this.all, ok);
     return this.all;
   }
   reset() { this.user = {}; return this.set({}); }

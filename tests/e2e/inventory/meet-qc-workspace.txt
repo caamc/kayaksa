@@ -10,7 +10,6 @@ a call's room is kept as a call, and closed when the call is over
 a cancelled meeting can no longer be opened
 a cancelled meeting cannot be cancelled again, or changed back into one
 a code that was already used cannot be used again
-a correct sign-in clears the count of wrong codes
 a date that isn't one is refused
 a deleted message disappears from a colleague's open screen
 a file with a garbled name is refused politely
@@ -27,13 +26,14 @@ a mistyped invitation link is refused
 a new message appears
 a pin is announced on a colleague's open screen
 a recap of a conversation is written
+a right code is not counted as a wrong one
 a scheduled meeting keeps valid invitee emails and gives the host a guest link
 a second person's reaction appears too, without reloading
 a ticket valid for longer than two minutes is refused
 a wrong authenticator code is refused at set-up
-after eight wrong codes in ten minutes, sign-in for that email waits ten minutes
+after five wrong codes the next try must wait, and is told how long
 after signing out, the old session cookie no longer works
-after ten wrong codes in a day, sign-in for that email is paused until the next day
+after ten wrong codes in a day, browsers the client has never used are held for that email
 an SVG is only ever served as a download, never shown as a page
 an archived conversation no longer accepts messages, and says why
 an edit appears on a colleague's open screen
@@ -45,11 +45,12 @@ call history shows declined, missed and ended calls
 changing the topic of an archived conversation does not bring it back
 checking for changes when nothing has changed returns nothing to redraw
 declining stops the ringing
-every failed sign-in, and the pause, is in the audit log
+every failed sign-in, and the start of the restriction, is in the audit log
 finished calls do not appear under Meetings, upcoming or recent
 image.svg: accepted
 it can still be read
 macro.exe: refused
+more than eight attempts in ten minutes for one email are still told to wait ten minutes
 no line in the calendar file is longer than the # bytes the standard allows
 no script errors
 only the host can cancel
@@ -80,7 +81,7 @@ the same ticket cannot be used twice
 the session cookie is HttpOnly and SameSite=Lax
 when the translation model fails, the language model takes over
 when translation fails altogether it says so, instead of handing back the original as if translated
-while it is paused, even the right code is refused
+while they are held, even the right code is refused from such a browser
 …and a real @mention next to it is still marked as a mention
 …and an edited message is marked as edited, even when it has reactions
 …and drops off the list after half a day

@@ -4,8 +4,10 @@
 // Electron is reachable from the page.
 const { contextBridge, ipcRenderer } = require("electron");
 
-const KAYAK = /^https:\/\/meet\.kayaksa\.com$|^http:\/\/(localhost|127\.0\.0\.1):\d+$/;
-if (KAYAK.test(location.origin)) {
+// The one address this bridge exists for. main.js chooses it (Kayak's own server in the installed app)
+// and passes it in; a page from anywhere else gets nothing, and main.js refuses its messages as well.
+const KAYAK = (process.argv.find((a) => a.startsWith("--km-origin=")) || "").slice("--km-origin=".length);
+if (KAYAK && location.origin === KAYAK && window.top === window) {
   const handlers = new Set();
   ipcRenderer.on("km:command", (_e, m) => { for (const fn of handlers) try { fn(m.cmd, m.arg); } catch {} });
   contextBridge.exposeInMainWorld("kayakDesktop", {
@@ -54,7 +56,7 @@ if (KAYAK.test(location.origin)) {
 }
 
 // The app's own local screens shown in the main window (splash, offline): retry and open Settings only.
-if (location.protocol === "file:") {
+if (location.protocol === "kayak-app:" && location.host === "ui") {
   contextBridge.exposeInMainWorld("kayakUi", {
     platform: process.platform,
     retry: (back) => ipcRenderer.invoke("km:retry", back),

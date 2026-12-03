@@ -35,6 +35,14 @@ const LEADERSHIP_LIVE = Date.parse("2027-01-15T00:00:00+05:30");
 const SV: any[] = SERVICES as any;
 const site = (c: any) => (c.env.SITE_URL || "https://www.kayaksa.com").replace(/\/$/, "");
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+// Kayak Solutions: a solution is live unless site-data.json gives it "status": "soon". Its addresses are one `site`,
+// or `sites` with a label each (NexaPair: India, and the UAE and other GCC countries). site.js draws the same two rules in the browser.
+const isSoon = (t: any) => t?.status === "soon";
+const soonText = (t: any) => (isSoon(t) ? " (Coming Soon)" : "");
+const sitesOf = (t: any): string[][] => t?.sites || (t?.site ? [["", t.site]] : []);
+// A link key from the service data ("nexapair", or "svc-" plus a service slug) as a real path; "" when it names nothing.
+const keyPath = (k: string) => { const s = (SERVICES as any[]).find((v) => `svc-${v.slug}` === k); return s ? `/services/${s.cluster}/${s.slug}` : D.tools.some((t: any) => t.id === k) ? `/solutions/${k}` : ""; };
+const listed = (a: string[]) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a.join(""));
 
 // Apex domain and old preview links go to www.
 app.use("*", async (c, next) => {
@@ -113,7 +121,7 @@ function orgNode(data: any) {
     contactPoint: [{ "@type": "ContactPoint", contactType: "sales", email: "enquiries@kayaksa.com", areaServed: "IN", availableLanguage: ["en", "hi", "mr"] }, { "@type": "ContactPoint", contactType: "careers", email: "careers@kayaksa.com" }],
     ...(data.flags?.leadership ? { founder: { "@type": "Person", name: "Anuj Matushankar Choudhary" } } : {}),
     subOrganization: [{ "@type": "Organization", name: "Kayak Learn", url: "https://learn.kayaksa.com/" }],
-    brand: [{ "@type": "Brand", name: "Meet by Kayak", url: "https://meet.kayaksa.com/" }, { "@type": "Brand", name: "Kayak Learn", url: "https://learn.kayaksa.com/" },
+    brand: [{ "@type": "Brand", name: "Kayak Learn", url: "https://learn.kayaksa.com/" },
       ...data.tools.map((t: any) => ({ "@type": "Brand", name: t.name, url: t.site ? `https://${t.site}/` : `${BASE}/solutions/${t.id}` }))],
     hasOfferCatalog: { "@type": "OfferCatalog", name: "Advisory services", itemListElement: data.clusters.map((c: any) => ({ "@type": "OfferCatalog", name: c.name, url: `${BASE}/services/${c.id}` })) },
   };
@@ -159,7 +167,7 @@ const STATIC_PAGES: Record<string, [string, string]> = {
   careers: ["Careers: advisory, technology and sales jobs", "Fourteen open roles across the Kayak Group: three M&A Advisory roles (Director, Manager, Senior Associate) with Kayak Strategic Advisors in Mumbai; senior advisory, product engineering, three paid internships, SEO and business development in Mumbai; and Marketing & Sales Solutions Leads for NexaPair and DocuVow in the UAE and Delhi NCR. Browse by practice. Kayak never charges a candidate: read the fraud warning before applying."],
   contact: ["Contact us", "Start a confidential conversation with Kayak Strategic Advisors. A senior member of the team replies within one working day."],
   legal: ["Privacy and terms", "How Kayak Strategic Advisors handles personal data, measures this site without cookies, and the terms of use."],
-  solutions: ["Kayak Solutions: governance, risk and compliance software", "Thought, Designed and Developed in India for the World: SayUsNow, SeeCounter, NexaPair and DocuVow, platforms born of Kayak's advisory practice."],
+  solutions: ["Kayak Solutions: governance, risk and compliance software", `Thought, Designed and Developed in India for the World: ${listed(D.tools.map((t: any) => t.name))}, platforms born of Kayak's advisory practice.`],
 };
 
 function render(path: string, data: any): PageMeta {
@@ -171,7 +179,7 @@ function render(path: string, data: any): PageMeta {
   if (p === "/") {
     return {
       status: 200, title: "Kayak Strategic Advisors", desc: "Clear, evidence-led advice on strategy, deals, regulation, risk and technology for India's boards, promoters and investors. Mumbai and Thane.",
-      ssr: `<h1>Kayak Strategic Advisors</h1><p>Clear, evidence-led advice on strategy, deals, regulation, risk and technology for India's boards, promoters and investors.</p><h2>Services</h2><ul>${data.clusters.map((c: any) => `<li><a href="/services/${c.id}">${esc(c.name)}</a></li>`).join("")}</ul><h2>Kayak Solutions</h2><p>Thought, Designed and Developed in India for the World.</p><ul>${data.tools.map((t: any) => `<li><a href="/solutions/${t.id}">${esc(t.name)}</a>: ${esc(t.kind)}</li>`).join("")}</ul><h2>Confluence</h2><ul>${data.articles.slice(0, 8).map((a: any) => `<li><a href="/insights/${a.id}">${esc(a.title)}</a></li>`).join("")}</ul><p><a href="/contact">Contact us</a></p>`,
+      ssr: `<h1>Kayak Strategic Advisors</h1><p>Clear, evidence-led advice on strategy, deals, regulation, risk and technology for India's boards, promoters and investors.</p><h2>Services</h2><ul>${data.clusters.map((c: any) => `<li><a href="/services/${c.id}">${esc(c.name)}</a></li>`).join("")}</ul><h2>Kayak Solutions</h2><p>Thought, Designed and Developed in India for the World.</p><ul>${data.tools.map((t: any) => `<li><a href="/solutions/${t.id}">${esc(t.name)}</a>: ${esc(t.kind)}${soonText(t)}</li>`).join("")}</ul><h2>Confluence</h2><ul>${data.articles.slice(0, 8).map((a: any) => `<li><a href="/insights/${a.id}">${esc(a.title)}</a></li>`).join("")}</ul><p><a href="/contact">Contact us</a></p>`,
       ld: { "@type": "ItemList", name: "Kayak Strategic Advisors services", itemListElement: data.clusters.map((c: any, n: number) => ({ "@type": "ListItem", position: n + 1, name: c.name, url: `${BASE}/services/${c.id}` })) },
     };
   }
@@ -186,16 +194,17 @@ function render(path: string, data: any): PageMeta {
     const x = SV.find((v) => v.cluster === m![1] && v.slug === m![2]);
     if (x) {
       const cl = C(x.cluster);
-      return { status: 200, title: `${x.name} | ${cl.name}`, desc: x.summary, crumbs: [["Services", "/services"], [cl.name, `/services/${cl.id}`], [x.name, `/services/${cl.id}/${x.slug}`]], ssr: `<p><a href="/services/${cl.id}">${esc(cl.name)}</a></p><h1>${esc(x.name)}</h1><p><b>${esc(x.summary)}</b></p>${x.overview.map((o: string) => `<p>${esc(o)}</p>`).join("")}<h2>When to call us</h2><ul>${x.when.map((w: string) => `<li>${esc(w)}</li>`).join("")}</ul><h2>What we do</h2><ul>${x.what.map((w: string) => `<li>${esc(w)}</li>`).join("")}</ul><h2>How we work</h2><ol>${x.approach.map((a: string[]) => `<li><b>${esc(a[0])}</b>: ${esc(a[1])}</li>`).join("")}</ol><h2>What you receive</h2><ul>${x.deliverables.map((d: string) => `<li>${esc(d)}</li>`).join("")}</ul>${x.note ? `<p><small>${esc(x.note)}</small></p>` : ""}<p><a href="/contact">Start a confidential conversation</a></p>`,
-        ld: { "@context": "https://schema.org", "@type": "Service", name: x.name, serviceType: cl.name, description: x.summary, provider: { "@id": ORG_ID }, areaServed: ["IN", "Worldwide"] } };
+      return { status: 200, title: `${x.name} | ${cl.name}`, desc: x.summary, crumbs: [["Services", "/services"], [cl.name, `/services/${cl.id}`], [x.name, `/services/${cl.id}/${x.slug}`]], ssr: `<p><a href="/services/${cl.id}">${esc(cl.name)}</a></p><h1>${esc(x.name)}</h1><p><b>${esc(x.summary)}</b></p>${x.overview.map((o: string) => `<p>${esc(o)}</p>`).join("")}<h2>When to call us</h2><ul>${x.when.map((w: string) => `<li>${esc(w)}</li>`).join("")}</ul><h2>What we do</h2><ul>${x.what.map((w: string) => `<li>${esc(w)}</li>`).join("")}</ul>${x.engagements ? `<h2>Kinds of engagement</h2><ul>${x.engagements.map((r: any) => `<li><b>${esc(r[0])}</b>: ${esc(r[1])}${r[2] && keyPath(r[2][0]) ? ` <a href="${keyPath(r[2][0])}">${esc(r[2][1])}</a>` : ""}</li>`).join("")}</ul>` : ""}<h2>How we work</h2><ol>${x.approach.map((a: string[]) => `<li><b>${esc(a[0])}</b>: ${esc(a[1])}</li>`).join("")}</ol><h2>What you receive</h2><ul>${x.deliverables.map((d: string) => `<li>${esc(d)}</li>`).join("")}</ul>${x.note ? `<p><small>${esc(x.note)}</small></p>` : ""}<p><a href="/contact">Start a confidential conversation</a></p>`,
+        ld: { "@context": "https://schema.org", "@type": "Service", name: x.name, serviceType: cl.name, description: x.summary, provider: { "@id": ORG_ID }, areaServed: ["IN", "Worldwide"],
+          ...(x.engagements ? { hasOfferCatalog: { "@type": "OfferCatalog", name: x.name, itemListElement: x.engagements.map((r: any) => ({ "@type": "Offer", itemOffered: { "@type": "Service", name: r[0], description: r[1] } })) } } : {}) } };
     }
   }
   if ((m = p.match(/^\/solutions\/([\w-]+)$/)) && T(m[1])) {
     const t = T(m[1]);
-    return { status: 200, title: `${t.name}: ${t.kind}`, desc: (t.line || "").slice(0, 300), ssr: `<h1>${esc(t.name)}</h1><p><b>${esc(t.kind)}.</b> ${esc(t.intro || t.line)}</p>${t.site ? `<p><a href="https://${esc(t.site)}/">Visit ${esc(t.name)} at ${esc(t.site)}</a></p>` : ""}<ul>${(t.modules || []).map((x: any) => `<li><b>${esc(x[1])}</b>: ${esc(String(x[2]).replace(/^\[Planned\]\s*/, "Planned: "))}</li>`).join("")}</ul>`,
+    return { status: 200, title: `${t.name}: ${t.kind}`, desc: (t.line || "").slice(0, 300), ssr: `<h1>${esc(t.name)}</h1>${isSoon(t) ? `<p><b>Coming Soon.</b> ${esc(t.name)} is not open to new customers yet.</p>` : ""}<p><b>${esc(t.kind)}.</b> ${esc(t.intro || t.line)}</p>${sitesOf(t).map(([l, h]) => `<p><a href="https://${esc(h)}/">${l ? `${esc(t.name)} ${esc(l)}: ${esc(h)}` : `${isSoon(t) ? "Read about" : "Visit"} ${esc(t.name)} at ${esc(h)}`}</a></p>`).join("")}<ul>${(t.modules || []).map((x: any) => `<li><b>${esc(x[1])}</b>: ${esc(String(x[2]).replace(/^\[Planned\]\s*/, "Planned: "))}</li>`).join("")}</ul>`,
       crumbs: [["Kayak Solutions", "/solutions"], [t.name, `/solutions/${t.id}`]],
       ld: { "@type": "SoftwareApplication", name: t.name, applicationCategory: "BusinessApplication", applicationSubCategory: t.kind, operatingSystem: "Web browser", description: t.intro || t.line, url: `${BASE}/solutions/${t.id}`,
-        featureList: (t.modules || []).map((x: any) => x[1]), ...(t.site ? { sameAs: `https://${t.site}/` } : {}), publisher: { "@type": "Organization", name: "Kayak Technology Solutions", parentOrganization: { "@id": ORG_ID } }, provider: { "@id": ORG_ID } } };
+        featureList: (t.modules || []).map((x: any) => x[1]), ...(sitesOf(t).length ? { sameAs: sitesOf(t).length > 1 ? sitesOf(t).map(([, h]) => `https://${h}/`) : `https://${t.site}/` } : {}), publisher: { "@type": "Organization", name: "Kayak Technology Solutions", parentOrganization: { "@id": ORG_ID } }, provider: { "@id": ORG_ID } } };
   }
   if ((m = p.match(/^\/insights\/([\w-]+)$/)) && A(m[1])) {
     const a = A(m[1]);
@@ -226,12 +235,12 @@ function render(path: string, data: any): PageMeta {
     let extra = "";
     if (key === "services") extra = `<ul>${data.clusters.map((c: any) => `<li><a href="/services/${c.id}">${esc(c.name)}</a>: ${esc(c.line || "")}</li>`).join("")}</ul>`;
     if (key === "insights") extra = `<p><a href="/confluence/${data.confluence.id}">Open the latest issue of Confluence, the magazine</a></p><ul>${data.articles.map((a: any) => `<li><a href="/insights/${a.id}">${esc(a.title)}</a>: ${esc(a.dek || "")}</li>`).join("")}</ul>`;
-    if (key === "solutions") extra = `<ul>${data.tools.map((t: any) => `<li><a href="/solutions/${t.id}">${esc(t.name)}</a>: ${esc(t.line)}</li>`).join("")}</ul>`;
+    if (key === "solutions") extra = `<ul>${data.tools.map((t: any) => `<li><a href="/solutions/${t.id}">${esc(t.name)}</a>${soonText(t)}: ${esc(t.line)}</li>`).join("")}</ul>`;
     if (key === "industries") extra = data.groups.map((g: any) => `<h2>${esc(g.name)}</h2><p>${g.members.map((x: any) => esc(x.name)).join(", ")}</p>`).join("");
     if (key === "services") extra += SV.map((v) => `<p><a href="/services/${v.cluster}/${v.slug}">${esc(v.name)}</a></p>`).join("");
     if (key === "about") extra = `<h2>Values</h2><ul>${data.values.map((v: any) => `<li><b>${esc(v[1])}</b>: ${esc(v[2])}</li>`).join("")}</ul><h2>Promises</h2><ul>${data.promises.map((v: any) => `<li><b>${esc(v[0])}</b>: ${esc(v[1])}</li>`).join("")}</ul><h2>Affiliate entities</h2><ul><li><b>Kayak Innovations (OPC) Private Limited</b>: holds the intellectual property in every Kayak solution.</li><li><b>Brand Defence &amp; Integrity™</b>: the name belongs to Kayak's leadership and is currently used by Brand Defence Consulting Private Limited (Brand Defence India), known for market intelligence and IPR matters. <a href="https://www.bdiglobe.com">www.bdiglobe.com</a></li><li><b>Kayak Technology Solutions</b>: a partnership firm that develops and markets the Kayak Group's SaaS solutions, led by Tan.ai, CTO for the group.</li></ul>`;
     if (key === "careers") {
-      extra = `<h2>Fraud warning</h2><p>Kayak never charges a candidate a fee, deposit, training charge, security amount, laptop fee or anything else, at any stage, for any role with Kayak Strategic Advisors Private Limited, Kayak Technology Solutions, Kayak Innovations (OPC) Private Limited, or any of our products (SayUsNow, DocuVow, NexaPair, SeeCounter, Qriocity). Every genuine role is listed on this page and on our verified LinkedIn page, and our recruiters write only from @kayaksa.com. Report suspected fraud to report-fraud@kayaksa.com and, if it has caused loss, on the National Cyber Crime Reporting Portal at <a href="https://cybercrime.gov.in" rel="noopener">cybercrime.gov.in</a> or helpline 1930.</p>`;
+      extra = `<h2>Fraud warning</h2><p>Kayak never charges a candidate a fee, deposit, training charge, security amount, laptop fee or anything else, at any stage, for any role with Kayak Strategic Advisors Private Limited, Kayak Technology Solutions, Kayak Innovations (OPC) Private Limited, or any of our products (SayUsNow, DocuVow, NexaPair, SeeCounter, Meet by Kayak, GraphIQ, Qriocity). Every genuine role is listed on this page and on our verified LinkedIn page, and our recruiters write only from @kayaksa.com. Report suspected fraud to report-fraud@kayaksa.com and, if it has caused loss, on the National Cyber Crime Reporting Portal at <a href="https://cybercrime.gov.in" rel="noopener">cybercrime.gov.in</a> or helpline 1930.</p>`;
       if (data.careers.jobs?.length) extra += `<h2>Open roles</h2><ul>${data.careers.jobs.map((j: any) => `<li><a href="/careers/${j.id}">${esc(j.title)}</a>: ${esc(j.summary)}</li>`).join("")}</ul>`;
       if (data.careers.conduct?.length) extra += `<h2>Code of Conduct</h2><p>One code applies across Kayak Strategic Advisors, Kayak Technology Solutions and Kayak Innovations, to every role, from intern to partner.</p><ol>${data.careers.conduct.map((c: any) => `<li><b>${esc(c[1])}</b>: ${esc(c[2])}</li>`).join("")}</ol>`;
       extra += `<h2>Life at Kayak Group</h2><p>Small, senior teams across six clusters in Mumbai and Thane. Partners stay on an engagement from scoping to result. A short film and six pillars (small senior teams; six clusters, one craft; evidence then opinion; craft built on technology; two cities, one bench; partnerships that last) are on the <a href="/careers#life">Life at Kayak Group</a> section of this page.</p>`;
@@ -255,7 +264,7 @@ ${c.env.GOOGLE_SITE_VERIFICATION ? `<meta name="google-site-verification" conten
 <meta property="og:site_name" content="Kayak Strategic Advisors"><meta property="og:title" content="${esc(meta.title)}"><meta property="og:description" content="${esc(meta.desc)}"><meta property="og:url" content="${esc(canonical)}"><meta property="og:type" content="${meta.type || "website"}"><meta property="og:image" content="${base}/assets/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Kayak Strategic Advisors"><meta property="og:locale" content="en_IN"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${esc(meta.title)}"><meta name="twitter:description" content="${esc(meta.desc)}"><meta name="twitter:image" content="${base}/assets/og.png">
 <meta name="theme-color" content="#0E2F3C">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-<link rel="preload" href="/_shared/fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/logos.json" as="fetch" crossorigin><link rel="preload" href="/assets/services.json?v=2" as="fetch" crossorigin>${path === "/" ? '<link rel="preload" href="/assets/hero/kayak-1536.webp" as="image" media="(min-width: 761px)"><link rel="preload" href="/assets/hero/kayak-960.webp" as="image" media="(max-width: 760px)">' : ""}
+<link rel="preload" href="/_shared/fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/logos.json" as="fetch" crossorigin><link rel="preload" href="/assets/services.json?v=4" as="fetch" crossorigin>${path === "/" ? '<link rel="preload" href="/assets/hero/kayak-1536.webp" as="image" media="(min-width: 761px)"><link rel="preload" href="/assets/hero/kayak-960.webp" as="image" media="(max-width: 760px)">' : ""}
 <link rel="stylesheet" href="/assets/site.css?v=${VERSION}">
 ${meta.status === 200 ? `<script type="application/ld+json">${JSON.stringify(graph(data, meta, canonical)).replace(/</g, "\\u003c")}</script>` : ""}
 <script type="application/json" id="site-data">${json}</script>
@@ -266,7 +275,7 @@ ${meta.status === 200 ? `<script type="application/ld+json">${JSON.stringify(gra
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=0, s-maxage=120, must-revalidate" },
   });
 }
-const VERSION = "2026-11-20a";
+const VERSION = "2026-12-03a";
 
 // ------------------------------------------------------------------ consent (DPDP Act, 2023)
 // Kay asks for consent at the moment a purpose becomes relevant, one purpose at a time. Each
@@ -533,7 +542,7 @@ app.get("/llms.txt", async (c) => {
   const t = [`# Kayak Strategic Advisors`, ``, `> Kayak Strategic Advisors Private Limited is an independent, senior-led Indian advisory firm in Mumbai and Thane. It advises boards, promoters and investors on strategy and deals, tax and regulation, crisis and resilience, technology and AI, managed services and cross-border work. Contact: enquiries@kayaksa.com.`, ``,
     `## Services`, ...d.clusters.map((x: any) => `- [${x.name}](${base}/services/${x.id}): ${x.line || ""}`), ``,
     `## Services in detail`, ...SV.map((x) => `- [${x.name}](${base}/services/${x.cluster}/${x.slug}): ${x.summary}`), ``,
-    `## Kayak Solutions (Thought, Designed and Developed in India for the World)`, ...d.tools.map((x: any) => `- [${x.name}](${base}/solutions/${x.id}): ${x.kind}. ${x.line}`), ``,
+    `## Kayak Solutions (Thought, Designed and Developed in India for the World)`, ...d.tools.map((x: any) => `- [${x.name}](${base}/solutions/${x.id}): ${x.kind}${soonText(x)}. ${x.line}${sitesOf(x).length > 1 ? ` ${sitesOf(x).map(([l, h]) => `${l}: https://${h}`).join("; ")}.` : ""}`), ``,
     `## Confluence (monthly insights)`, ...d.articles.map((x: any) => `- [${x.title}](${base}/insights/${x.id}): ${x.dek || ""}`), ``,
     `## Careers`, `- [All open roles](${base}/careers): the main careers page, with a fraud warning (Kayak never charges a candidate), 'Life at Kayak Group' section and the application form.`, ...d.clusters.map((x: any) => {
       const n = (d.careers.jobs || []).filter((j: any) => j.cluster === x.id).length;

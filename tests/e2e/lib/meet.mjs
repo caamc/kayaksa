@@ -168,10 +168,18 @@ export async function cuttable(p) {
   p.cuts = [];
   await p.routeWebSocket(/\/ws\//, (ws) => {
     const server = ws.connectToServer();
-    // The page's side goes first, so the page stops sending at once. (Closing the server's side first left a
-    // moment in which a message from the page was passed on to a connection already closing, and the browser
-    // logged that as an error on the page.)
-    p.cuts.push(() => { try { ws.close({ code: 3001, reason: "test: connection lost" }); } catch {} try { server.close(); } catch {} });
+    // A routed connection has two parts: the one the page holds, and the real one to the server. Every
+    // message the page sends travels from the page to this test and back to the page before it reaches the
+    // real one, so at the moment of a cut some are still on their way. Left to be passed on by themselves,
+    // they arrive at a real connection the cut has just closed, and the browser logs "WebSocket is already
+    // in CLOSING or CLOSED state" on the page. That error is made by this helper, not by Meet: the page
+    // checks that its connection is open before every send, and a real browser connection never shows it.
+    // So this helper passes the page's messages on itself, and stops at the cut. Anything it passed on
+    // before the cut is ahead of the close in the same queue, and reaches a connection that is still open.
+    let cut = false;
+    ws.onMessage((m) => { if (!cut) server.send(m); });
+    // The page's side goes first, so the page also stops sending at once.
+    p.cuts.push(() => { cut = true; try { ws.close({ code: 3001, reason: "test: connection lost" }); } catch {} try { server.close(); } catch {} });
   });
 }
 /** Keeps every signalling message a page receives in page.frames, and every one it sends in page.sent. Use as `before`. */

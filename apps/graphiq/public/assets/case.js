@@ -224,7 +224,7 @@ async function analytics(el) {
     const sum = A.summary;
     const groups = [...new Set(ex.map((x) => x.group))];
     $("#an").innerHTML = `<p class="verify-note">Every result below is an analytical lead computed from the loaded records. Verify against the original operator records before relying on it.</p>
-      <nav class="pill-row" style="margin:14px 0" aria-label="Jump to">${["summary:Summary", "exhibits:Exhibits", "contacts:Contacts", "time:Time patterns", "patterns:Call patterns", "relations:Relationships", "devices:Devices", "location:Towers and meetings", "roaming:Roaming and ISD", "lists:Watchlist", "anomalies:Anomalies", "dump:Tower dump"].map((x) => { const [a, b] = x.split(":"); return `<a class="chip" href="#s-${a}" onclick="event.preventDefault();document.getElementById('s-${a}').scrollIntoView()">${b}</a>`; }).join("")}</nav>
+      <nav class="pill-row" style="margin:14px 0" aria-label="Jump to">${["summary:Summary", "exhibits:Exhibits", "contacts:Contacts", "time:Time patterns", "patterns:Call patterns", "relations:Relationships", "devices:Devices", "location:Towers and meetings", "roaming:Roaming and ISD", "lists:Watchlist", "anomalies:Anomalies", "dump:Tower dump"].map((x) => { const [a, b] = x.split(":"); return `<a class="chip" href="#s-${a}" data-jump="s-${a}">${b}</a>`; }).join("")}</nav>
       ${sec("summary", "Per-number summary", "Calls and SMS in and out, talk time and contacts for each target number.", E.charts.financialTable(["Number", "Records", "Calls out", "Calls in", "SMS out", "SMS in", "Missed", "Talk minutes", "Avg call (s)", "Longest (s)", "Contacts", "In/out ratio"], sum.map((s) => [dn(s.number), s.records, s.callsOut, s.callsIn, s.smsOut, s.smsIn, s.missed, Math.round(s.durTotal / 60), s.durAvg, s.durMax, s.uniqueContacts, s.inOutRatio ?? ""]), { highlight: 0, totals: false, drill: (i) => ({ numbers: [sum[i].number] }) }) + T(["Number", "First record", "Last record", "Active days", "Handsets", "Cells", "Most contacted", "Least contacted"], sum.map((s) => [N(s.number), t(s.first), t(s.last), s.activeDays, s.imeis, s.cells, s.mostContacted.slice(0, 3).map((x) => `${dn(x.b)} (${x.n})`).join(", "), s.leastContacted.slice(0, 3).map((x) => `${dn(x.b)} (${x.n})`).join(", ")])))}
       <section class="section" id="s-exhibits"><h2>Exhibits</h2><p class="lead muted">Charts in Kayak exhibit style. Headlines are generated from the numbers. Click a mark to drill down; download any chart as SVG or PNG.</p><div class="pill-row" id="exg">${["All", ...groups].map((g, i) => `<button class="chip btnlike${i ? "" : " on"}" data-g="${esc(g)}">${esc(g)}</button>`).join("")}</div><div class="exhibits section" id="exs"></div></section>
       ${sec("contacts", "Contacts", "Every A and B pair, most frequent first.", T(["A party", "B party", "Total", "Out", "In", "SMS out", "SMS in", "Missed", "Talk time", "Days", "First", "Last"], A.contacts.slice(0, 300).map((c) => [N(c.a), N(c.b), c.total, c.out, c.in, c.smsOut, c.smsIn, c.missed, E.fmtDuration(c.dur), c.days, t(c.first), t(c.last)]), [2, 3, 4, 5, 6, 7, 9]))}
@@ -249,7 +249,13 @@ async function analytics(el) {
     showG("All");
     $("#exg").onclick = (e) => { const b = e.target.closest("[data-g]"); if (b) showG(b.dataset.g); };
   };
-  el.onclick = (e) => { const n = e.target.closest("[data-num]"); if (n && !e.target.closest(".exhibit")) drillTo({ numbers: [n.dataset.num] }); const b = e.target.closest("[data-bmn]"); if (b) bookmark({ number: b.dataset.bmn }); };
+  // "Jump to" links scroll within this screen. The address must not change: the app reads it to decide which
+  // screen to show. (This was an onclick written into the link itself, which the site's content policy blocks,
+  // so the link changed the address and took the investigator out of the case.)
+  el.onclick = (e) => {
+    const j = e.target.closest("[data-jump]"); if (j) { e.preventDefault(); document.getElementById(j.dataset.jump)?.scrollIntoView(); return; }
+    const n = e.target.closest("[data-num]"); if (n && !e.target.closest(".exhibit")) drillTo({ numbers: [n.dataset.num] }); const b = e.target.closest("[data-bmn]"); if (b) bookmark({ number: b.dataset.bmn });
+  };
   $("#opt").onsubmit = async (e) => { e.preventDefault(); $("#an").innerHTML = `<div class="loading"><span class="spinner"></span> Recalculating…</div>`; const a = {}; for (const i of el.querySelectorAll("[data-k]")) a[i.dataset.k] = Number(i.value); if (C.me.canAnnotate) api(`/api/cases/${C.id}`, { method: "PATCH", body: { settings: { analytics: a } } }).catch(() => {}); await draw(); };
   await draw();
   const re = () => draw(); addEventListener("gq-theme", re); addEventListener("gq-leave", () => removeEventListener("gq-theme", re), { once: true });
