@@ -27,6 +27,7 @@ set). The report is written to `tests/migration/out/report.json`.
 | `0010_more_games.sql` | Rebuilds the Kayakers table to allow seven more games (copy, drop, rename). |
 | `0011_channels_plus.sql` | Pinned messages, saved messages, per-conversation notification level, a "last changed" time on messages. |
 | `0012_qc_fixes.sql` | See below. |
+| `0015_recording_checkpoints.sql` | Adds eight columns to `recordings`: the recorder's reported type, what the stored file is (WebM or MP4), how the recording ended, whether all of it is there, how many bytes came from checkpoints, a checksum, a note, and a marker held while it is being closed. All empty or defaulted for existing rows; nothing else is touched. Harmless to leave if the code is rolled back. |
 
 Migrations after 0012 are added by other pieces of work. Each one needs a line here, and the rehearsal
 applies and checks every file it finds in `apps/meet/migrations`.
