@@ -105,8 +105,10 @@ for (const [id, name, site] of [["meet", "Meet by Kayak", "https://meet.kayaksa.
   const html = await (await page.request.get(`${BASE}/solutions/${id}`)).text();
   check(html.includes(`<h1>${name}</h1>`) && html.includes("<b>Coming Soon.</b>") && (html.match(/<h1[ >]/g) || []).length === 1, `${name}'s page is sent ready to read, with one heading and the Coming Soon line`);
 }
-const liveHtml = await (await page.request.get(BASE + "/solutions/nexapair")).text();
-check(!/Coming Soon/.test(liveHtml.split('id="site-data"')[0]) && liveHtml.includes('href="https://www.nexapair.com/"') && !/nexapair\.in\b/.test(liveHtml) && liveHtml.includes('href="https://www.nexapair.ae/"'), "NexaPair's page is sent with both links and without the tag");
+// What the server sends for crawlers: the readable page and its structured data (the site's data for the browser app sits between them).
+const sentParts = (html) => ({ page: html.slice(html.indexOf('<div class="page ssr">')).split("</main>")[0], ld: (html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s) || ["", ""])[1] });
+const liveHtml = (await (await page.request.get(BASE + "/solutions/nexapair")).text());
+check(!/Coming Soon/i.test(sentParts(liveHtml).page) && liveHtml.includes('href="https://www.nexapair.com/"') && !/nexapair\.in\b/.test(liveHtml) && liveHtml.includes('href="https://www.nexapair.ae/"'), "NexaPair's page is sent with both links and without the tag");
 const sm = await (await page.request.get(BASE + "/sitemap.xml")).text();
 check(SIX.every((id) => sm.includes(`/solutions/${id}</loc>`)), "the sitemap has all six solution pages");
 const llms = await (await page.request.get(BASE + "/llms.txt")).text();
@@ -132,10 +134,9 @@ await page.goto(BASE + "/services/crisis-resilience");
 await page.waitForSelector(".phero h1");
 check(!!(await page.$(`#main a[href="${DD}"]`)), "the Crisis & Resilience page lists it");
 const ddHtml = await (await page.request.get(BASE + DD)).text();
-const ddSent = ddHtml.split('id="site-data"')[0];
-check(ddSent.includes("<h1>Due Diligence &amp; Background Screening Services</h1>") && KINDS.every((n) => ddSent.includes(`<b>${n.replace("&", "&amp;")}</b>`)) && ddSent.includes('"hasOfferCatalog"') && ddSent.includes('<a href="/solutions/nexapair">'), "the page is sent ready to read, with the kinds of engagement, the NexaPair link and structured data");
-{ const body = ddSent.slice(ddSent.indexOf("<h1>Due Diligence"), ddSent.indexOf("Start a confidential conversation</a>")), ld = (ddSent.match(/"hasOfferCatalog".*?<\/script>/s) || [""])[0];
-  check(body.length > 500 && !NOLIST.test(body) && !NOLIST.test(ld), "what is sent to search engines, and its structured data, carry no itemised checklist either"); }
+const ddSent = sentParts(ddHtml);
+check(ddSent.page.includes("<h1>Due Diligence &amp; Background Screening Services</h1>") && KINDS.every((n) => ddSent.page.includes(`<b>${n.replace("&", "&amp;")}</b>`) && ddSent.ld.includes(JSON.stringify(n))) && ddSent.ld.includes('"hasOfferCatalog"') && ddSent.page.includes('<a href="/solutions/nexapair">'), "the page is sent ready to read, with the kinds of engagement, the NexaPair link and structured data");
+check(ddSent.page.length > 500 && !NOLIST.test(ddSent.page) && !NOLIST.test(ddSent.ld.slice(ddSent.ld.indexOf('"hasOfferCatalog"'))), "what is sent to search engines, and its structured data, carry no itemised checklist either");
 check(sm.includes(`${DD}</loc>`) && llms.includes(`${DD})`), "the sitemap and the summary for AI assistants include it");
 // What Kay knows is built from the same data (apps/www/src/kay.ts); bundle it and read it.
 {
