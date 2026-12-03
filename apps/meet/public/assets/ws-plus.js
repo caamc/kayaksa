@@ -3,6 +3,8 @@
 // Designed and developed by Kayak Strategic Advisors.
 // The workspace (ws.js) passes in its helpers; this module adds views and features on top.
 
+import { desktopDownloadsOpen, DESKTOP_PAUSED_NOTICE } from "./desktop-release.js";
+
 export function install(K) {
   const { $, $$, esc, ic, api, post, toast, dialog, menu, S, D } = K;
   Object.assign(K.P, {
@@ -691,7 +693,7 @@ export function install(K) {
       } else {
         b.innerHTML = `<h2 class="set-h">Updates</h2>
           ${card("Meet by Kayak on the web", `<p>You're using the web version, which is always up to date: new releases appear the next time you open or reload Meet.</p><div class="row"><button class="btn" id="wr">${ic("refresh")} Reload now</button></div>`)}
-          ${card("Desktop app", `<p>The desktop app for Windows and Mac updates itself automatically. It adds a system-wide mute shortcut, a mini window during meetings, Accounts, a download tracker and presenting on a connected display.</p><a class="btn p" href="/download" target="_blank" rel="noopener">${ic("download")} Get the desktop app</a>`)}`;
+          ${card("Desktop app", `<p>The desktop app for Windows and Mac updates itself automatically. It adds a system-wide mute shortcut, a mini window during meetings, Accounts, a download tracker and presenting on a connected display.</p>${desktopDownloadsOpen() ? `<a class="btn p" href="/download" target="_blank" rel="noopener">${ic("download")} Get the desktop app</a>` : `<p class="mute" id="deskPaused">${esc(DESKTOP_PAUSED_NOTICE)}</p>`}`)}`;
         $("#wr").onclick = () => location.reload();
       }
     },

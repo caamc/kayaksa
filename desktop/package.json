@@ -15,8 +15,9 @@
     "start": "electron .",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never",
-    "check": "node --check src/main.js && node --check src/guard.js && node --check src/preload.js && node --check src/store.js && node --check src/ui-preload.js && node --check src/settings.js && node --check src/picker.js && node --check src/offline.js && node --check build/sign-win.js && node --check test/runtime.js && node --test test/guard.test.js",
-    "test:runtime": "node test/runtime.js"
+    "check": "node --check src/main.js && node --check src/guard.js && node --check src/preload.js && node --check src/store.js && node --check src/ui-preload.js && node --check src/settings.js && node --check src/picker.js && node --check src/offline.js && node --check build/sign-win.js && node --check test/runtime.js && node --check test/packaged.js && node --check test/fuses.js && node --check build/release-record.js && node --test test/guard.test.js",
+    "test:runtime": "node test/runtime.js",
+    "test:packaged": "node test/packaged.js"
   },
   "dependencies": {
     "electron-updater": "6.8.12"

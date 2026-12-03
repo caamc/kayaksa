@@ -19,6 +19,7 @@ import { gate as usageGate } from "./usage";
 import { REC_PART, partRefusal, partsOf, finishRecording } from "./recordings";
 import { captionReceipt, RECEIPT_MS } from "./captions";
 import { translate, langCode, langName } from "./translate";
+import { desktopDownloadsOpen, olderThan, DESKTOP_SAFE_FROM } from "../public/assets/desktop-release.js";
 type C = { Bindings: Env; Variables: { claims: MeetClaims; meeting: any } };
 const app = new Hono<C>();
 const ROOM_RE = /^[a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3}$/;
@@ -463,22 +464,35 @@ app.get("/selftest", async (c) => ((await currentMember(c)) ? page(c, "/selftest
 // .github/workflows/desktop.yml. The desktop app's auto-updater reads latest-mac.yml / latest.yml here.
 const DL_FILE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,120}\.(dmg|zip|exe|msi|yml|blockmap)$/;
 app.get("/download", (c) => page(c, "/download.html"));
+//
+// Whether a download is offered is one switch, shared with the pages: public/assets/desktop-release.js.
+// While it says "paused" the pages show a notice, release.json reports no release and the "latest" links
+// lead back to the download page. Installers from before the rebuilt app (DESKTOP_SAFE_FROM) are never
+// served again, whatever the switch says. The update files the installed app reads (latest*.yml, the
+// newer installers and their block maps) are always served, so the app can update itself once a tested
+// build is published.
+const DL_OLD = (file: string) => !/\.(yml|blockmap)$/.test(file) && olderThan(file, DESKTOP_SAFE_FROM);
 app.get("/download/release.json", async (c) => {
+  c.header("Cache-Control", "no-cache");
+  if (!desktopDownloadsOpen()) return c.json({ version: null, paused: true });
   const o = await c.env.REC.get("desktop/release.json");
-  if (!o) return c.json({ version: null });
-  return new Response(o.body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" } });
+  const r: any = o ? await o.json().catch(() => null) : null;
+  if (!r?.version || olderThan(r.version, DESKTOP_SAFE_FROM)) return c.json({ version: null });
+  return c.json(r);
 });
 app.get("/download/latest/:os", async (c) => {
+  if (!desktopDownloadsOpen()) return c.redirect("/download", 302);
   const o = await c.env.REC.get("desktop/release.json");
   const r: any = o ? await o.json().catch(() => null) : null;
   const os = c.req.param("os");
   const f = os === "mac" ? r?.mac : os === "win" ? r?.win : os === "win-arm" ? r?.winArm : os === "msi" ? r?.msi : null;
-  if (!f) return c.redirect("/download", 302);
+  if (!f || typeof f !== "string" || DL_OLD(f)) return c.redirect("/download", 302);
   return c.redirect(`/download/${os === "mac" ? "mac" : "win"}/${encodeURIComponent(f)}`, 302);
 });
 app.get("/download/:os/:file", async (c) => {
   const os = c.req.param("os"), file = decodeURIComponent(c.req.param("file"));
   if (!["mac", "win"].includes(os) || !DL_FILE.test(file) || file.includes("..")) return c.text("Not found", 404);
+  if (DL_OLD(file)) return c.text("This version of the desktop app is no longer offered. Please use Meet in your browser, or see https://meet.kayaksa.com/download", 410);
   const o = await c.env.REC.get(`desktop/${os}/${file}`);
   if (!o) return c.text("Not found", 404);
   const yml = file.endsWith(".yml");

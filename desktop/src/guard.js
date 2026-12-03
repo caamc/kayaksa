@@ -38,6 +38,8 @@ function externalUrl(u) {
 }
 
 const isUi = (u) => typeof u === "string" && (u === UI || u.startsWith(UI + "/"));
+/** "/settings.html" for kayak-app://ui/settings.html, and "" for anything that is not one of the app's own screens. */
+const uiPage = (u) => { const x = isUi(u) ? parse(u) : null; return x ? x.pathname : ""; };
 const uiUrl = (file, query) => `${UI}/${file}${query ? "?" + new URLSearchParams(query) : ""}`;
 const UI_TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 const UI_SCRIPTS = new Set(["offline.js", "picker.js", "settings.js"]);
@@ -108,5 +110,5 @@ function updateFeedProblem(cfg, platform) {
   return null;
 }
 
-module.exports = { MEET, SSO, UI, UI_SCHEME, UI_CSP, originOf, chooseOrigin, externalUrl, isUi, uiUrl, uiFile, isObj, str, small,
+module.exports = { MEET, SSO, UI, UI_SCHEME, UI_CSP, originOf, chooseOrigin, externalUrl, isUi, uiPage, uiUrl, uiFile, isObj, str, small,
   SOURCE_ID, ACCOUNT_ID, ROOM_ID, appPath, opensDirectly, validSetting, updateFeedProblem };

@@ -1,0 +1,53 @@
+# Desktop app checks on pull requests that touch desktop/. Advisory: this check informs, it does not block.
+#
+# It builds nothing for release and publishes nothing (the owner's standing rule: release builds and
+# publishing are started by hand only, in desktop.yml). No secrets are used. It:
+#   - installs exactly what desktop/package-lock.json says, with no install scripts;
+#   - checks syntax and the app's trust rules;
+#   - scans the dependencies: anything that ships inside the app must have no known high-severity
+#     fault (this fails the check); the build tools are reported in full, for information;
+#   - starts the app from source on Linux against a stand-in server and tests its security model in
+#     the running program (not Windows, not macOS, not an installer: see desktop/RELEASE.md).
+#
+# Once it has proved steady it can be made a required check in branch protection (repository admin).
+name: desktop-check
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-check.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: desktop-check (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Syntax and rule checks
+        run: npm run check
+      - name: Dependency scan, what ships inside the app
+        run: npm audit --omit=dev --audit-level=high
+      - name: Dependency scan, build tools included (for information)
+        run: npm audit || true
+      - name: A display and a sandbox for the test run
+        run: |
+          command -v Xvfb >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends xvfb; }
+          # Ubuntu 24.04 stops unprivileged programs from making the namespaces Chromium's sandbox uses.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Run the app and test its security model (Linux, unsigned development run)
+        run: npm run test:runtime
