@@ -26,6 +26,7 @@ import { people, runCelebrations } from "./people";
 import { vault } from "./vault";
 import { driveApi, drivePages } from "./gdrive";
 import { signMeet } from "../../../packages/core/src/meettoken";
+import { sweepTails } from "../../../packages/core/src/recording";
 
 type V = { Bindings: Env; Variables: { user: User } };
 const app = new Hono<V>();
@@ -202,5 +203,7 @@ export default {
       await env.MEET_DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date().toISOString()).run().catch(() => {});
       await env.MEET_DB.prepare("UPDATE meetings SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE status = 'live' AND started_at < ?").bind(new Date().toISOString(), new Date(Date.now() - 12 * 3_600_000).toISOString()).run().catch(() => {});
     }
+    // Recording checkpoints are deleted as recordings are closed. Any still in storage after a week belong to nothing.
+    if (env.MEET_REC) await sweepTails(env.MEET_REC).catch((e) => console.error("meet recording checkpoints", e?.message));
   },
 };
