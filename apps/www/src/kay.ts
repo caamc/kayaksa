@@ -315,14 +315,20 @@ export function kayApi(getData: (c: any) => Promise<SiteData>) {
         // The plan, in order: what Settings > AI connections chose for this kind of question (when it chose),
         // then the deployed logic with plugged keys, then the deployment alone. With nothing set in Settings
         // the plan is the deployed one, as before.
-        const h = kai(c.env), useId = light ? "www.kay.smalltalk" : "www.kay.chat";
-        const plan: { way: Way; id: ProviderId; model?: string; lite?: boolean }[] = [];
-        const add = (way: Way, id: ProviderId | null, model?: string, lite = false) => { if (id && !plan.some((p) => p.way === way && p.id === id && p.model === model)) plan.push({ way, id, model, lite }); };
-        for (const w of h.ways(useId)) {
-          if (w.via === "choice") { add(w, w.provider as ProviderId, w.model); continue; }
-          if (light && hasKey(w.env, "google")) add(w, "google", w.env.KAY_LITE_MODEL || "gemini-flash-lite-latest", true);
-          for (const id of [pickProvider(w.env), ...availableProviders(w.env).map((p) => p.id)]) add(w, id);
-        }
+        const h = kai(c.env);
+        type Step = { way: Way; id: ProviderId; model?: string; lite?: boolean };
+        const planFor = (id: string) => {
+          const steps: Step[] = [];
+          const add = (way: Way, p: ProviderId | null, model?: string, lite = false) => { if (p && !steps.some((s) => s.way === way && s.id === p && s.model === model)) steps.push({ way, id: p, model, lite }); };
+          for (const w of h.ways(id)) {
+            if (w.via === "choice") { add(w, w.provider as ProviderId, w.model); continue; }
+            if (light && hasKey(w.env, "google")) add(w, "google", w.env.KAY_LITE_MODEL || "gemini-flash-lite-latest", true);
+            for (const p of [pickProvider(w.env), ...availableProviders(w.env).map((x) => x.id)]) add(w, p);
+          }
+          return steps;
+        };
+        let useId = light ? "www.kay.smalltalk" : "www.kay.chat", plan = planFor(useId);
+        if (!plan.length && light) plan = planFor((useId = "www.kay.chat")); // nothing serves small talk by itself: it goes where Kay's other answers go
         if (!plan.length) { await send("error", { error: "I'm not connected to my AI service yet." }); return; }
         const system = systemFor(lang);
         let sent = false, fell = "", last: unknown = null;

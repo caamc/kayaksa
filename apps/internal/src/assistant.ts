@@ -1,7 +1,7 @@
 // Kayak AI: chat (streamed), plus the AI helpers behind Business Cards and Presentations.
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { availableProviders, pickProvider, streamText, completeJson, modelFor, KAYAK_VOICE, ChatMessage, ProviderId } from "../../../packages/core/src/ai";
+import { availableProviders, pickProvider, streamText, completeJson, modelFor, KAYAK_VOICE, ChatMessage, ProviderId, PROVIDERS } from "../../../packages/core/src/ai";
 import { chatOf, Way } from "../../../packages/core/src/aiplugs";
 import { readJson, str, rateLimit } from "../../../packages/core/src/http";
 import { audit } from "../../../packages/core/src/session";
@@ -74,7 +74,7 @@ const MEMORY_CUE = /\b(remember|we decided|decision|our (strategy|plan|policy|go
 async function proposeMemory(env: Env, user: User, question: string, answer: string) {
   if (question.length < 30 || !(MEMORY_CUE.test(question) || question.length > 400)) return;
   const ai = await hub(env);
-  if (!ai.any()) return;
+  if (!ai.serves("internal.memory")) return;
   try {
     const out = await ai.run("internal.memory", (w) => { const p = chatOf(w, "anthropic"); return completeJson<any[]>(w.env, p.id, {
       model: p.model || (p.id === "anthropic" ? LIGHT_ANTHROPIC : undefined), maxTokens: 400,
@@ -102,7 +102,9 @@ async function underLimit(c: any, u: User) {
 // in Settings > AI connections when there is one, otherwise the deployed default.
 ai.get("/providers", async (c) => {
   const h = await hub(c.env), chosen = h.choice("internal.assistant");
-  const providers = availableProviders(h.keys).map((p) => (chosen && p.id === chosen.provider && chosen.model ? { ...p, model: chosen.model } : p));
+  // Kayak's own model (the OpenAI-compatible connection) is offered by name; it is never a default unless chosen in Settings.
+  const own = h.has("compatible") ? [{ id: "compatible" as ProviderId, label: PROVIDERS.compatible.label, vendor: "Kayak", model: modelFor(h.keys, "compatible") }] : [];
+  const providers = [...availableProviders(h.keys), ...own].map((p) => (chosen && p.id === chosen.provider && chosen.model ? { ...p, model: chosen.model } : p));
   return c.json({ providers, default: chosen ? chosen.provider : pickProvider(h.keys), modes: Object.keys(MODES) });
 });
 
@@ -227,7 +229,7 @@ ai.post("/card-fields", async (c) => {
   const u = c.get("user");
   const b = await readJson<any>(c, 8192);
   const h = await hub(c.env);
-  if (!h.any()) return c.json({ error: "No AI provider is connected yet, so fill in the fields directly." }, 503);
+  if (!h.serves("internal.cards")) return c.json({ error: "No AI provider is connected yet, so fill in the fields directly." }, 503);
   if (!(await underLimit(c, u))) return c.json({ error: "Daily AI limit reached." }, 429);
   const prompt = str(b.prompt, 2000);
   try {
@@ -253,7 +255,7 @@ ai.post("/deck-plan", async (c) => {
   const u = c.get("user");
   const b = await readJson<any>(c, 32_000);
   const h = await hub(c.env);
-  if (!h.any()) return c.json({ error: "No AI provider is connected yet. Use “Start from the service outline” instead." }, 503);
+  if (!h.serves("internal.decks")) return c.json({ error: "No AI provider is connected yet. Use “Start from the service outline” instead." }, 503);
   if (!(await underLimit(c, u))) return c.json({ error: "Daily AI limit reached." }, 429);
   const i = b.inputs || {};
   const n = Math.max(6, Math.min(24, Number(i.slides) || 12));

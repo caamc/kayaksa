@@ -29,7 +29,7 @@ export const pack = (env: Env) => parsePack(env.KAY_PACK);
 // Keys and the engine's address come from the AI hub (aihub.ts): a connection saved in the staff portal
 // when there is one, otherwise the deployment's own secret.
 export const engineOn = (env: Env) => kai(env).has("kay_engine");
-export const plusOn = (env: Env) => kai(env).any();
+export const plusOn = (env: Env) => kai(env).serves("www.kay.chat");
 export const ownOn = (env: Env) => !!env.AI;
 export const retentionDays = (env: Env) => Math.max(1, Math.min(3650, Number(env.KAY_VOICE_RETENTION_DAYS || 365)));
 export const recordingsOn = (env: Env, p = pack(env)) => p.has("recordings") && !!env.VOICE && (env.KAY_VOICE_KEY || "").length >= 32;

@@ -4,6 +4,7 @@
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 import { mkdirSync } from "node:fs";
+import { kayPlugChecks } from "./lib/www-kay-plugs.mjs";
 const BASE = process.env.BASE || "http://127.0.0.1:8701";
 const OUT = new URL("./out/", import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
@@ -75,6 +76,8 @@ await m.waitForTimeout(1200);
 check(!(await m.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), "no sideways scroll on a phone");
 await m.click(".kay-launch"); await m.waitForTimeout(500);
 await m.screenshot({ path: OUT + "www-kay-mobile.png" });
+// Kay with an AI connection and a teaching item from the staff portal; without them, as before (lib/www-kay-plugs.mjs).
+await kayPlugChecks({ page, BASE, check });
 check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.slice(0, 5).join(" | ") : ""}`);
 await browser.close();
 if (fails.length) { console.log(`\n${fails.length} failed`); process.exit(1); }

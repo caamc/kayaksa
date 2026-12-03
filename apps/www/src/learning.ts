@@ -38,7 +38,7 @@ export async function weeklyDrafts(env: Env, siteData: any) {
   const rows = await env.DB.prepare("SELECT question FROM kay_questions WHERE at > ? AND answered_by IN ('claude','lite','anthropic','google','openai','xai','compatible') AND turn <= 2 ORDER BY id DESC LIMIT 600").bind(since).all<any>();
   if (rows.results.length < 5) return;
   const ai = await loadHub(env);
-  if (!ai.any()) return;
+  if (!ai.serves("www.kay.learning")) return;
   const existing = await env.DB.prepare("SELECT question FROM kay_memory WHERE status IN ('approved','pending')").all<any>();
   const drafts = await ai.run("www.kay.learning", (w) => { const p = chatOf(w, "anthropic"); return completeJson<{ intents: { question: string; asked: number; answer: string; voice: string }[] }>(w.env, p.id, { model: p.model,
     system: `You help Kay, the website assistant of Kayak Strategic Advisors, learn. You receive anonymised visitor questions from the past week. Group them by intent and pick the up to 12 most frequently asked intents that a single, stable, vetted answer can serve well (skip greetings, personal chit-chat, news, and anything that depends on the visitor's own facts). For each, write:

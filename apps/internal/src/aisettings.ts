@@ -54,7 +54,11 @@ settings.get("/ai", async (c) => {
     const test = statusRows.find((r) => r.use_id === u.id) || {};
     return {
       id: u.id, site: u.site, group: u.group, label: u.label, without: u.without,
-      by: s.by, byLabel: s.by === "workers" ? "Cloudflare's own AI" : s.by === "none" ? "Nothing" : PLUGS[s.by].short, model: s.model, key: s.key, via: s.via, note: s.note,
+      by: s.by, byLabel: s.by === "workers" ? "Cloudflare's own AI" : s.by === "none" ? "Nothing" : PLUGS[s.by].short, model: s.model, key: s.key, note: s.note,
+      // "plug" only where a key saved here is the one in use; a plug for some other provider changes nothing for this row.
+      via: s.via === "plug" && s.key !== "plug" ? "deployed" : s.via,
+      // Runs on Cloudflare's own AI, which needs a connection to the worker and no key.
+      keyless: u.cap === "fixed" && u.site !== "toolbar" && u.id !== "www.voice.engine",
       // Only the portal and the website record when a use last worked; the other sites are listed for completeness.
       tracked: u.site === "internal" || u.site === "www",
       lastWorked: st.ok_at || null, lastError: st.err_at ? { at: st.err_at, text: st.err } : null, fellBack: st.fell_at ? { at: st.fell_at, why: st.fell_why } : null,

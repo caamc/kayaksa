@@ -44,7 +44,8 @@ export const PLUGS: Record<PlugKind, PlugDef> = {
   compatible: { label: "OpenAI-compatible model (your own address)", short: "Kayak's own model", address: true, keyHint: "The key or token your model server expects", models: {} },
 };
 export const PLUG_KINDS = Object.keys(PLUGS) as PlugKind[];
-const CHAT: PlugKind[] = ["anthropic", "openai", "google", "xai", "compatible"];
+const DEPLOYED_CHAT: PlugKind[] = ["anthropic", "openai", "google", "xai"];
+const CHAT: PlugKind[] = [...DEPLOYED_CHAT, "compatible"]; // what a SuperAdmin may choose for a chat use
 
 /** The models a plug offers for one kind of work. An OpenAI-compatible connection offers its own model name. */
 export function modelsFor(kind: PlugKind, cap: Capability, own = ""): string[] {
@@ -244,8 +245,10 @@ export class AiHub {
   readonly keys: PlugEnv;
   constructor(readonly env: PlugEnv, readonly state: PlugState, private o: HubOpts) { this.keys = plugged(env, state); }
   has(kind: PlugKind) { return hasKey(this.keys, kind); }
-  /** True when any chat provider can be used. */
-  any() { return CHAT.some((k) => this.has(k)); }
+  /** True when one of the four chat providers has a key, which is what the deployed logic picks from. */
+  any() { return DEPLOYED_CHAT.some((k) => this.has(k)); }
+  /** True when this use can be served: Settings chose a usable connection for it, or the deployed logic has a provider. */
+  serves(useId: string) { return !!this.choice(useId) || this.any(); }
   key(kind: PlugKind): string { return String((kind === "kay_engine" ? this.keys.KAY_LANGUAGE_ENGINE_TOKEN : this.keys[PROVIDERS[kind].key]) || ""); }
   url(kind: "kay_engine" | "compatible"): string { return String((kind === "kay_engine" ? this.keys.KAY_LANGUAGE_ENGINE_URL : this.keys.COMPATIBLE_URL) || "").replace(/\/+$/, ""); }
   ways(useId: string): Way[] { return decide(this.env, this.state, useId).ways; }
@@ -263,21 +266,26 @@ export class AiHub {
 
   /**
    * Runs one AI use. `fn` is tried with each way in turn; the first that succeeds wins. When an earlier
-   * way failed, the fallback and its reason are recorded. When all fail, the last error is thrown: that is
-   * the deployed behaviour, as it was before this feature.
+   * way failed, the fallback and its reason are recorded. When all fail, the last provider error is thrown
+   * (with nothing set in Settings that is the deployed behaviour, as it was before this feature).
    */
   async run<T>(useId: string, fn: (w: Way) => Promise<T>): Promise<T> {
     const { ways, notes } = decide(this.env, this.state, useId);
-    let why = notes[0] || "", last: unknown = null;
+    let why = notes[0] || "", last: unknown = null, real: unknown = null;
     for (const w of ways) {
       let out: T;
       try { out = await fn(w); }
-      catch (e) { last = e; if (!why && w.via !== "deployed" && !(e instanceof NotConnected)) why = this.fellWhy(e); continue; }
+      catch (e) {
+        last = e;
+        if (!(e instanceof NotConnected)) { real = e; if (!why && w.via !== "deployed") why = this.fellWhy(e); }
+        continue;
+      }
       await this.record(useId, { ok: true, via: w.via, fell: why });
       return out;
     }
-    await this.record(useId, { ok: false, via: "deployed", fell: why, error: this.clean(last) });
-    throw last;
+    // A provider's own failure says more than "not connected", so it is the one reported when both happened.
+    await this.record(useId, { ok: false, via: "deployed", fell: why, error: this.clean(real ?? last) });
+    throw real ?? last;
   }
   /** For call sites that stream: they walk `ways()` themselves and report the outcome here. */
   fellWhy(e: unknown) { return `${this.clean(e)} Using the deployed set-up instead.`; }

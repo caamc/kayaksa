@@ -117,7 +117,7 @@ export async function aiChecks({ browser, page, employee, BASE, OUT, EMAIL, chec
   await page.click("[data-test='internal.cards']");
   await page.waitForFunction(() => /Passed|Failed/.test(document.querySelector("[data-result='internal.cards']")?.textContent || ""), null, { timeout: 30000 });
   check(/Passed/.test(await page.textContent("[data-result='internal.cards']")), `${SIM} the Test button on a use tests the connection and model that serve it`);
-  await page.screenshot({ path: OUT + "internal-settings-ai.png", fullPage: true });
+  await page.locator("#main").screenshot({ path: OUT + "internal-settings-ai.png" });
 
   // ------------------------------------------------------------------ replacing a key
   ai.set({ key: K2 });
@@ -134,7 +134,8 @@ export async function aiChecks({ browser, page, employee, BASE, OUT, EMAIL, chec
   check(prov.default === "compatible" && prov.providers.some((p) => p.id === "compatible" && p.model === MODEL), `${SIM} the assistant offers the chosen connection as its default`);
   const ask = async (q) => {
     const r = await post(page, "/api/ai/chat", { message: q, mode: "general" });
-    const text = await r.text();
+    // The answer arrives as a stream of small pieces; put them back together.
+    const text = [...(await r.text()).matchAll(/^data: (\{.*\})$/gm)].map((m) => { try { return JSON.parse(m[1]).t || ""; } catch { return ""; } }).join("");
     return { text, sys: String(ai.seen.filter((x) => x.body.stream).at(-1)?.body.messages[0].content || "") };
   };
   const item = (p, o) => post(p, "/api/train", { kind: "qa", topic: "managed-services", audience: "both", ...o });

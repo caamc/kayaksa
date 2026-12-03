@@ -35,12 +35,12 @@ export async function render(main, ctx) {
   };
 
   const useRow = (u) => {
-    const k = KEY[u.key];
+    const k = u.keyless && u.key === "missing" ? ["Not connected", "danger"] : KEY[u.key];
     const worked = !u.tracked ? `<span class="faint">Not recorded for this site</span>` : u.lastWorked ? esc(fmtDateTime(u.lastWorked)) : `<span class="faint">Not used yet</span>`;
     const fell = u.fellBack ? `<div class="small" style="color:var(--warn)" data-fell="${u.id}">Fell back ${esc(fmtDateTime(u.fellBack.at))}: ${esc(u.fellBack.why)}</div>` : "";
     const err = u.lastError && (!u.lastWorked || u.lastError.at > u.lastWorked) ? `<div class="small" style="color:var(--danger)">Failed ${esc(fmtDateTime(u.lastError.at))}: ${esc(u.lastError.text)}</div>` : "";
     const test = u.lastTest ? `<span style="color:var(--${u.lastTest.ok ? "ok" : "danger"})">${u.lastTest.ok ? "Passed" : "Failed"} ${esc(fmtDateTime(u.lastTest.at))}: ${esc(u.lastTest.text)}</span>` : "";
-    return `<tr data-use="${u.id}"><td><b>${esc(u.label)}</b><br><span class="small faint">Without a key: ${esc(u.without)}</span></td>
+    return `<tr data-use="${u.id}"><td><b>${esc(u.label)}</b><br><span class="small faint">${u.keyless ? "When it is not connected" : "Without a key"}: ${esc(u.without)}</span></td>
       <td><b>${esc(u.byLabel)}</b>${u.model ? `<br><span class="small muted">${esc(u.model)}</span>` : ""}<br><span class="small faint">${esc(VIA[u.via])}</span>${u.note ? `<div class="small" style="color:var(--warn)" data-note="${u.id}">${esc(u.note)}</div>` : ""}</td>
       <td><span class="badge ${k[1]}">${esc(k[0])}</span></td>
       <td class="small">${worked}${fell}${err}</td>

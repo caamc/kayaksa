@@ -37,9 +37,14 @@ export const PROVIDERS: Record<ProviderId, { label: string; vendor: string; key:
 /** A provider can be used when its key is present; the OpenAI-compatible one also needs its address. */
 export const providerOn = (env: AiEnv, id: ProviderId) => !!env[PROVIDERS[id].key] && (id !== "compatible" || !!env.COMPATIBLE_URL);
 
+/**
+ * The providers the deployed logic may pick from by itself. The OpenAI-compatible model is not one of
+ * them: it serves only what it was chosen for, or what a colleague picks by name, so plugging a model of
+ * Kayak's own in never changes a default or becomes a silent fallback.
+ */
 export function availableProviders(env: AiEnv) {
   return (Object.keys(PROVIDERS) as ProviderId[])
-    .filter((id) => providerOn(env, id))
+    .filter((id) => id !== "compatible" && providerOn(env, id))
     .map((id) => ({ id, label: PROVIDERS[id].label, vendor: PROVIDERS[id].vendor, model: modelFor(env, id) }));
 }
 
@@ -49,7 +54,7 @@ export function modelFor(env: AiEnv, id: ProviderId): string {
 
 export function pickProvider(env: AiEnv, wanted?: string): ProviderId | null {
   const avail = availableProviders(env).map((p) => p.id);
-  if (wanted && (avail as string[]).includes(wanted)) return wanted as ProviderId;
+  if (wanted && ((avail as string[]).includes(wanted) || (wanted === "compatible" && providerOn(env, "compatible")))) return wanted as ProviderId;
   const def = env.AI_DEFAULT_PROVIDER as ProviderId | undefined;
   if (def && avail.includes(def)) return def;
   return avail[0] ?? null;

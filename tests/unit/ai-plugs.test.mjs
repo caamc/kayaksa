@@ -62,6 +62,12 @@ test("a valid choice comes first, then the deployed logic with plugged keys, the
   assert.deepEqual(notes, []);
   assert.deepEqual(P.chatOf(ways[0]), { id: "compatible", model: "kayak-1" });
   assert.deepEqual(P.chatOf(ways[1]), { id: "anthropic" }, "the fallback is the deployed logic: the default provider and its usual model");
+  // Kayak's own model serves only what it was chosen for: it is never a default and never a silent fallback.
+  assert.equal(P.serving("internal.decks", {}, s).by, "none");
+  assert.throws(() => P.chatOf(P.decide({}, s, "internal.decks").ways[0]), P.NotConnected);
+  assert.deepEqual(P.chatOf(P.decide({}, s, "internal.decks").ways[0], "compatible"), { id: "compatible" }, "a colleague may still pick it by name");
+  const hub = new P.AiHub({}, s, { site: "internal" });
+  assert.deepEqual([hub.any(), hub.serves("internal.cards"), hub.serves("internal.decks")], [false, true, false]);
   // A choice may also name a provider whose only key is the deployed one.
   const d = P.decide(env, state({}, { "internal.cards": { plug: "anthropic", model: "claude-haiku-5-5" } }), "internal.cards");
   assert.deepEqual(d.ways.map((w) => [w.via, w.model]), [["choice", "claude-haiku-5-5"], ["deployed", undefined]]);
@@ -105,9 +111,11 @@ test("run: tries the choice, falls back, records the fallback, and with nothing 
   let calls = 0;
   await new P.AiHub(env, P.NO_PLUGS, { site: "internal" }).run("internal.decks", async () => { calls++; return 1; });
   assert.equal(calls, 1);
-  // When every way fails, the last error is thrown: the deployed behaviour, as before this feature.
+  // When every way fails, the last provider error is thrown: the deployed behaviour, as before this feature.
   const all = new P.AiHub({ ANTHROPIC_API_KEY: DEPLOYED }, state({ anthropic: plug(PLUG) }), { site: "internal" });
   await assert.rejects(all.run("internal.memory", async (w) => { throw new Error(w.via); }), /^Error: deployed$/);
+  // A provider's own failure is reported in preference to "not connected" from a later way.
+  await assert.rejects(hub.run("internal.cards", async (w) => { if (w.via === "choice") throw new Error("the model said no"); throw new P.NotConnected(); }), /the model said no/);
 });
 
 test("claude: the chosen model first, then the deployed one; the answer never carries a key", async () => {
