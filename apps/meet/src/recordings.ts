@@ -137,18 +137,22 @@ export function heldOf(parts: Part[], pieces: Piece[]): { next: number; held: nu
   const first = reachOf(tailRun(pieces, stored + 1));
   return { next: stored + 1, held: stored * REC_PART + first + (first === REC_PART ? reachOf(tailRun(pieces, stored + 2)) : 0) };
 }
+/** The uploaded parts as they are now. Always read after the checkpoints have been listed: a part that
+ *  arrives in between is then counted, and its checkpoints (which it replaces) are simply not needed. */
+const partsNow = async (env: RecEnv, r: { id: string; parts: string; last_part_at?: string | null }) =>
+  (await env.DB.prepare("SELECT parts, last_part_at FROM recordings WHERE id = ?").bind(r.id).first<{ parts: string; last_part_at: string | null }>()) || r;
 /** The same, read from storage, with when the recording last received anything (a part or a checkpoint). */
 export async function recordingState(env: RecEnv, r: { id: string; meeting_id: string; parts: string; last_part_at?: string | null; started_at: string }) {
-  const pieces = await piecesOf(env, r);
-  return { ...heldOf(partsOf(r.parts), pieces), fedAt: Math.max(Date.parse(r.last_part_at || r.started_at) || 0, ...pieces.map((p) => p.at)) };
+  const pieces = await piecesOf(env, r), now = await partsNow(env, r);
+  return { ...heldOf(partsOf(now.parts), pieces), fedAt: Math.max(Date.parse(now.last_part_at || r.started_at) || 0, ...pieces.map((p) => p.at)) };
 }
 
 type Refusal = { status: 400 | 409 | 413; code: string; error: string; next?: number; held?: number };
 /**
  * Stores one checkpoint. It must carry on exactly where the server's copy ends (checkpoints may run up to
  * one whole part ahead of the uploaded parts, so nothing is unprotected while a part is on its way). The
- * same checkpoint sent twice is accepted again. Anything else is answered with where the server's copy
- * ends, so the page can carry on from there.
+ * same checkpoint sent twice is accepted again, and so is one whose part has meanwhile arrived whole.
+ * Anything else is answered with where the server's copy ends, so the page can carry on from there.
  */
 export async function addCheckpoint(env: RecEnv, r: any, part: number, pos: number, body: ArrayBuffer, sum: string): Promise<{ ok: true; next: number; held: number } | Refusal> {
   const len = body.byteLength;
@@ -159,9 +163,10 @@ export async function addCheckpoint(env: RecEnv, r: any, part: number, pos: numb
   const no = wrongType(r, part, pos, body);
   if (no) return { status: 400, code: "rec_type", error: no };
   const pieces = await piecesOf(env, r);
-  const at = heldOf(partsOf(r.parts), pieces), abs = (part - 1) * REC_PART + pos;
+  const at = heldOf(partsOf((await partsNow(env, r)).parts), pieces), abs = (part - 1) * REC_PART + pos;
   if (abs !== at.held || part > at.next + 1) {
-    const same = abs < at.held && pieces.some((p) => p.part === part && p.pos === pos && p.len === len && p.sha256 === sum);
+    // Held already: the very same checkpoint, or bytes of a part that has arrived whole since the page sent them.
+    const same = abs + len <= (at.next - 1) * REC_PART || (abs < at.held && pieces.some((p) => p.part === part && p.pos === pos && p.len === len && p.sha256 === sum));
     return same ? { ok: true, ...at } : { status: 409, code: "rec_sync", error: "The recording is being brought back in step.", ...at };
   }
   const key = tailKey(r.meeting_id, r.id, part, pos, len);

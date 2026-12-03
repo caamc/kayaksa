@@ -202,6 +202,16 @@ test("a checkpoint is stored only where the server's copy ends, and sent twice i
   assert.equal(r.status, 409);
   assert.equal(tails(w).length, 2, "nothing refused was stored");
 });
+test("a checkpoint that crosses with its own part arriving is accepted: those bytes are already stored", async () => {
+  const w = world(), P1 = bytes(PART, 1, WEBM);
+  await checkpoint(w, 1, 0, P1.subarray(0, 4 * MiB));
+  const sentWith = { ...w.row }; // the row as the checkpoint's request read it, before the part arrived
+  await uploadPart(w, 1, P1);
+  const late = P1.subarray(4 * MiB, 4 * MiB + 1000);
+  const r = await REC.addCheckpoint(w.env, sentWith, 1, 4 * MiB, late.buffer.slice(late.byteOffset, late.byteOffset + late.length), sha(late));
+  assert.deepEqual(r, { ok: true, next: 2, held: PART });
+  assert.deepEqual(tails(w), [], "and nothing more is stored for a part that is already whole");
+});
 test("a checkpoint that arrives damaged, or without its checksum, is not stored", async () => {
   const w = world(), A = bytes(4000, 1, WEBM);
   const damaged = A.slice(); damaged[2000] ^= 0xff;

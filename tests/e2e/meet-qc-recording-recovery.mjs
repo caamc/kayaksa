@@ -226,7 +226,7 @@ console.log("The host's browser is killed, and the host's tab is closed, while a
   const length2 = await recordedMs(q);
   await q.close(); // the tab only
   const rec1 = await closed(id1), rec2 = await closed(id2);
-  ok(parts1 === 0 && tails1 >= 4, `(setup) no part had filled when the browser was killed; ${tails1} checkpoints had gone up`);
+  ok(parts1 === 0 && tails1 >= 4, `(setup) no part had filled when the browser was killed, and checkpoints had gone up (${tails1} of them)`);
   const x1 = await saved(rec1, "static screen, browser killed");
   ok(rec1.status === "ready" && rec1.size > 0 && x1.good, "the recording is saved, not empty");
   ok(rec1.ended_how === "server" && rec1.complete === 0 && rec1.tail_bytes === rec1.size, "its row says the server closed it after the host was lost, and that the end may be missing");
@@ -238,7 +238,7 @@ console.log("The host's browser is killed, and the host's tab is closed, while a
   ok(log && JSON.parse(log.detail).outcome === "ready" && JSON.parse(log.detail).fromCheckpoints === rec1.size, "closing it is written to the audit log, with how much came from checkpoints");
   const x2 = await saved(rec2, "static screen, tab closed");
   const lost2 = length2 / 1000 - x2.seconds;
-  ok(rec2.status === "ready" && rec2.ended_how === "server" && x2.good && x2.plays && lost2 < 5, `closing the tab: saved, plays to its end, ${lost2.toFixed(1)} s lost of ${(length2 / 1000).toFixed(1)} s`);
+  ok(rec2.status === "ready" && rec2.ended_how === "server" && x2.good && x2.plays && lost2 < 5, `closing the tab: saved, plays to its end, under 5 seconds lost (${lost2.toFixed(1)} s of ${(length2 / 1000).toFixed(1)} s recorded)`);
   const left = [...((await stored(`rec-tail/${R1}/`)) || []), ...((await stored(`rec-tail/${R2}/`)) || [])];
   ok(left.length === 0, "no checkpoint is left in storage");
   await other.context().close(); await q.context().close().catch(() => {});
@@ -257,7 +257,7 @@ console.log("The host's browser is killed while active video is being recorded")
   await own.kill();
   const rec = await closed(id), x = await saved(rec, "active video, browser killed");
   const lost = length / 1000 - x.seconds;
-  ok(parts >= 1 && rec.status === "ready" && rec.size > parts * PART && rec.tail_bytes > 0 && x.good, `the uploaded part${parts > 1 ? "s" : ""} and the checkpoints after ${parts > 1 ? "them" : "it"} are joined into one recording`);
+  ok(parts >= 1 && rec.status === "ready" && rec.size > parts * PART && rec.tail_bytes > 0 && x.good, `what was uploaded as whole parts and the checkpoints after them are joined into one recording (${parts} whole part${parts > 1 ? "s" : ""})`);
   ok(rec.ended_how === "server" && rec.complete === 0, "its row says the server closed it");
   ok(x.plays && lost < 5, `it plays to its end, and under 5 seconds were lost (${lost.toFixed(1)} s of ${(length / 1000).toFixed(1)} s recorded)`);
 }
@@ -273,11 +273,11 @@ console.log("The host is disconnected for a moment and comes back");
   p.cuts.at(-1)();
   const back = await p.waitForSelector("text=You're back in the meeting", { timeout: 20000 }).then(() => true).catch(() => false);
   await sleep(9000); // well past the moment the server would have closed an abandoned recording
-  const open = recRow(id).status;
+  const open = recRow(id).status, notice = await other.isVisible("#recpill");
   const length = await recordedMs(p), said = await stopRec(p);
   const rec = recRow(id), x = await saved(rec, "disconnected and back");
   ok(back && open === "recording" && recsOf(R).length === 1, "after the connection drops and returns, the same recording carries on");
-  ok(await other.isVisible("#recpill"), "everyone else sees the Recording notice again");
+  ok(notice, "everyone else sees the Recording notice again");
   ok(rec.status === "ready" && rec.complete === 1 && rec.ended_how === "stopped" && x.good && x.plays && Math.abs(x.seconds - length / 1000) < 2, `stopped later, it is saved whole: nothing from before, during or after the drop is missing (${x.seconds} s of ${(length / 1000).toFixed(1)} s)`);
   ok(/Recording saved \(/.test(said), "the host is told it was saved");
   await p.context().close(); await other.context().close();
@@ -397,7 +397,7 @@ console.log("A browser that can record nothing says so before the host tries");
   const p = await recordingHost(browser, R, { scene: "camera", errs, before: (p) => p.addInitScript(() => { MediaRecorder.isTypeSupported = () => false; }) });
   const b = await p.evaluate(() => { const e = document.querySelector("#brec"); return { tip: e.dataset.tip, label: e.getAttribute("aria-label"), off: e.getAttribute("aria-disabled") }; });
   ok(b.tip === "This browser can't record" && /not available in this browser/.test(b.label) && b.off === "true", `the Record button says so (“${b.tip}”)`);
-  await p.click("#brec");
+  await p.click("#brec", { force: true }); // the button is marked unavailable, which the test tool would otherwise wait out
   ok(await p.waitForSelector("text=This browser can't record a meeting. Use a current version of Chrome, Edge, Firefox or Safari.", { timeout: 5000 }).then(() => true).catch(() => false), "pressing it explains what to use instead");
   ok(recsOf(R).length === 0 && !(await p.isVisible("#recpill")), "and nothing is started");
   await p.context().close();
