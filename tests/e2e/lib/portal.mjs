@@ -9,7 +9,25 @@ import { spawn, execFileSync } from "node:child_process";
 import { writeFileSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import crypto from "node:crypto";
+import http from "node:http";
 import { REPO, BASE, UA, KEY } from "./meet.mjs";
+
+/**
+ * One HTTP request on a connection of its own, redirects returned and not followed. (Node's fetch keeps
+ * connections open and reuses them; a local worker closes an idle one after a few seconds, and a POST sent
+ * down a connection that has just been closed fails instead of being sent again.)
+ */
+export const request = (url, { method = "GET", headers = {}, body } = {}) => new Promise((done, fail) => {
+  const u = new URL(url);
+  const data = body === undefined ? null : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
+  const req = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, agent: false,
+    headers: { "User-Agent": UA, ...(data && !Buffer.isBuffer(body) && typeof body !== "string" ? { "Content-Type": "application/json" } : {}), ...(data ? { "Content-Length": data.length } : {}), ...headers } }, (res) => {
+    const chunks = []; res.on("data", (c) => chunks.push(c));
+    res.on("end", () => { const buf = Buffer.concat(chunks), t = buf.toString("utf8"); let j = null; try { j = JSON.parse(t); } catch {} done({ status: res.statusCode, j, t: t.slice(0, 4000), bytes: buf.length, location: res.headers.location || null, cookies: (res.headers["set-cookie"] || []).map((c) => c.split(";")[0]) }); });
+  });
+  req.on("error", fail);
+  req.end(data || undefined);
+});
 
 const APP = join(REPO, "apps/internal");
 const wrangler = join(REPO, "node_modules/.bin/wrangler");
@@ -73,10 +91,6 @@ export async function startPortal() {
     return { id, email, name, role, cookie: `dev_ksa_sid=${token}` };
   };
   /** A request to the portal as a signed-in staff user. Redirects are returned, not followed. */
-  const call = async (who, path, method = "GET", body) => {
-    const r = await fetch(base + path, { method, redirect: "manual", headers: { "User-Agent": UA, Origin: base, ...(who ? { Cookie: who.cookie } : {}), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
-    const buf = Buffer.from(await r.arrayBuffer()); const t = buf.toString("utf8"); let j = null; try { j = JSON.parse(t); } catch {}
-    return { status: r.status, j, t: t.slice(0, 4000), bytes: buf.length, location: r.headers.get("location") };
-  };
+  const call = (who, path, method = "GET", body) => request(base + path, { method, body, headers: { Origin: base, ...(who ? { Cookie: who.cookie } : {}) } });
   return { base, sql, signIn, call, stop };
 }

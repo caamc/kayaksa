@@ -14,7 +14,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import { BASE, UA, link, launch, ctx, employee, client, api, ok, note, summary, sql, sleep } from "./lib/meet.mjs";
-import { startPortal } from "./lib/portal.mjs";
+import { startPortal, request } from "./lib/portal.mjs";
 
 const browser = await launch();
 const errs = [];
@@ -363,10 +363,10 @@ else try {
   // They started a little while ago, so they come first in the portal's list of upcoming and live meetings.
   const N = Object.fromEntries(CLASSES.map((c) => [c, meeting(c, { title: `Portal ${tag} ${c}`, starts: new Date(Date.now() - 100 * 60_000).toISOString() })]));
   const hostTok = link(N.private, "host", HOST_NAME, HOST);
-  const post = (path, init = {}) => fetch(BASE + path, { ...init, headers: { "User-Agent": UA, Origin: BASE, "X-Meet-Token": hostTok, ...(init.headers || {}) } });
-  const rec = await (await post(`/api/rec/${N.private}/start`, { method: "POST" })).json();
-  await post(`/api/rec/${N.private}/${rec.id}/1?last=1`, { method: "PUT", body: Buffer.alloc(64 * 1024, 7) });
-  const fin = await (await post(`/api/rec/${N.private}/${rec.id}/finish`, { method: "POST" })).json();
+  const asHost = (path, method, body) => request(BASE + path, { method, body, headers: { Origin: BASE, "X-Meet-Token": hostTok } });
+  const rec = (await asHost(`/api/rec/${N.private}/start`, "POST")).j;
+  await asHost(`/api/rec/${N.private}/${rec.id}/1?last=1`, "PUT", Buffer.alloc(64 * 1024, 7));
+  const fin = (await asHost(`/api/rec/${N.private}/${rec.id}/finish`, "POST")).j;
   sql(`INSERT INTO transcript (meeting_id, at, speaker, text) VALUES ('${N.private}','2026-12-01T00:00:00Z','Anuj Agarwal','The reserve price is nine crore.'); INSERT INTO minutes (meeting_id, summary, created_at) VALUES ('${N.private}','Reserve price agreed.','2026-12-01T00:00:00Z'); INSERT INTO attendance (meeting_id, peer, name, email, role, joined_at) VALUES ('${N.private}','p1','Anuj Agarwal','${HOST}','host','2026-12-01T00:00:00Z')`);
   const host = P.signIn(HOST, HOST_NAME), ria = P.signIn("ria@kayaksa.com", "Ria Mehta"), dev = P.signIn("dev@kayaksa.com", "Dev Rao"), admin = P.signIn(`admin.${tag}@kayaksa.com`, "Asha Admin", "admin"), root = P.signIn(`root.${tag}@kayaksa.com`, "Sam Super", "superadmin");
   ok(fin.status === "ready" && (await P.call(null, "/api/meet")).status === 401 && (await P.call(host, "/api/meet")).status === 200, "(setup) the portal runs beside Meet on the same database; a recording, a transcript and minutes exist for the private meeting; signed-out requests are refused");
@@ -423,11 +423,11 @@ else try {
   const hop = await P.call(host, x.mine);
   const there = new URL(hop.location || "http://x/");
   ok(hop.status === 302 && there.pathname === "/auth/sso" && there.searchParams.get("next") === `/${N.confidential}`, "the hand-over issues a one-time ticket and carries the room to open");
-  const land = await fetch(`${BASE}/auth/sso${there.search}`, { redirect: "manual", headers: { "User-Agent": UA } });
-  const sid = (land.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).find((c) => /kmeet_sid=/.test(c)) || "";
-  const inRoom = await fetch(`${BASE}/api/room/${N.confidential}`, { headers: { "User-Agent": UA, Cookie: sid } });
-  const who = await inRoom.json();
-  ok(land.status === 302 && land.headers.get("location") === `/${N.confidential}` && inRoom.status === 200 && who.role === "host" && who.email === HOST, "Meet signs the host in, sends them to the room, and lets them in as the host with their own session");
+  const land = await request(`${BASE}/auth/sso${there.search}`);
+  const sid = land.cookies.find((c) => /kmeet_sid=/.test(c)) || "";
+  const inRoom = await request(`${BASE}/api/room/${N.confidential}`, { headers: { Cookie: sid } });
+  const who = inRoom.j || {};
+  ok(land.status === 302 && land.location === `/${N.confidential}` && inRoom.status === 200 && who.role === "host" && who.email === HOST, "Meet signs the host in, sends them to the room, and lets them in as the host with their own session");
   const pa = P.sql(`SELECT detail FROM audit_log WHERE action = 'meet.access'`).map((r) => JSON.parse(r.detail)).filter((d) => d.room === N.confidential);
   ok(pa.some((d) => d.outcome === "D" && d.reason === "host") && pa.some((d) => d.outcome === "R" && d.reason === "not_invited") && !JSON.stringify(pa).includes("Portal"), `each look at the Highly confidential meeting in the portal is audited, allowed or refused, without its title (${pa.length} entries)`);
 
