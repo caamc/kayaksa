@@ -1,0 +1,46 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+a code that was already used cannot be used again
+a forged SSO ticket is refused
+a private internal channel is created
+a task is assigned to the client
+a wrong authenticator code is refused
+an SSO ticket cannot be used twice
+an employee creates a project and invites a client
+an employee replies in a thread
+an employee starts a meeting from the project
+and is signed out at once
+calendar invitation (.ics) for Outlook and Google Calendar
+files are not reachable without signing in
+files download as attachments under a sandbox policy
+new messages appear without reloading
+no script errors
+no sideways scrolling on a phone
+nobody can edit someone else's message
+programs (.exe) are refused
+reactions work
+search never reaches conversations the client is not in
+single sign-on from Kayak Internal opens the workspace
+tasks can only be assigned to people in the conversation
+the client can message an employee they work with
+the client cannot add people
+the client cannot create channels
+the client cannot join a meeting they were not invited to
+the client cannot read an internal channel
+the client closes their account
+the client downloads a copy of their data
+the client finishes set-up and lands in the workspace
+the client moves it to In progress
+the client posts a message
+the client sees it under My tasks
+the client sees no other clients
+the client sees only the project they were added to
+the client shares a file
+the client signs in with email and authenticator code
+the employee who started it is the host
+the one-time token is removed from the address bar
+the privacy notice must be accepted before continuing
+the signed-in client joins with their verified name
+the workspace sends signed-out people to sign-in
+their name and email are erased
+unknown accounts get the same answer as wrong codes
+upcoming meetings are listed

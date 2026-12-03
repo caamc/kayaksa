@@ -1,0 +1,65 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+a #th person is told the meeting is full
+a cancelled meeting says it was cancelled
+a connection opened from another website is refused
+a connection with no invitation and no account is refused
+a denied guest is disconnected
+a guest the host removed cannot walk straight back in
+a guest who arrives before the host waits
+a hand raised from the More menu reaches everyone
+a host can always get in
+a host cannot remove another host
+a line a participant's browser made up is not shown as a caption or written to the transcript
+a line signed for one person cannot be used by another
+a meeting address that doesn't exist says so
+a signed line whose words were changed is refused
+an admitted guest whose connection drops for a moment returns straight to the meeting
+an expired invitation link says so
+an invitation for another meeting is refused
+an oversized message is not relayed
+attendance has an entry and a leaving time for everyone
+chat can be sent from a phone
+chat reaches everyone in well under a quarter of a second locally
+eleven colleagues join the host
+ending the meeting tells everyone at once
+every connection is closed as "meeting ended"
+every control is finger-sized
+everyone who joins during a screen share gets the screen and the presenter's camera
+host-only actions sent by a participant are ignored
+in every pair, one person starts the connection and the other answers
+markup in a guest's name, chat and question is shown as text, never run
+mute, camera, chat and leave stay reachable while the chat panel is open
+no script errors
+nobody from the meeting that just ended is still in the room for whoever opens it next
+nobody is shown twice after the reconnection
+nothing is wider than the screen with chat open
+nothing is wider than the screen, with the Captions and Recording notices showing
+one person cannot flood the chat
+someone signed in but not invited is told the meeting hasn't been shared with them
+someone who is not signed in is asked to sign in
+someone who upvoted sees their own upvote marked
+speech in another language is kept in the original with its English translation
+the More menu fits on the screen
+the asker can still withdraw their own question
+the asker cannot upvote their own question
+the controls fit on one row
+the host is told the person waiting was removed earlier
+the host sees it as Anonymous too
+the host sees the guest again without admitting them a second time
+the host sees who is waiting; people in the waiting room cannot post into the meeting
+the meeting is recorded as ended, with its peak attendance
+the other person still sees the shared screen
+the presenter still shows as presenting on their own screen
+the presenter's raised hand is still shown
+the question shows as Anonymous on screen
+the real line is shown to everyone and written to the transcript, under the speaker's name
+the same line cannot be entered twice
+the transcription service signs each line it produces
+the waiting guest is told the host has arrived
+what left the control bar to make room (raise hand, reactions, captions) is in the More menu
+what other people's browsers receive does not identify who asked
+who upvoted a question is not sent to anyone
+with the phone on its side the video stays a usable size
+…and is told to slow down
+…and the server refuses them
+…nor the reactions

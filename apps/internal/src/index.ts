@@ -25,12 +25,17 @@ import { grow, checkCompetitors } from "./grow";
 import { people, runCelebrations } from "./people";
 import { vault } from "./vault";
 import { driveApi, drivePages } from "./gdrive";
+import { settings } from "./aisettings";
+import { train } from "./train";
 import { signMeet } from "../../../packages/core/src/meettoken";
+import { stagingRibbon, meetUrlFrom } from "../../../packages/core/src/site";
 import { sweepTails } from "../../../packages/core/src/recording";
 
 type V = { Bindings: Env; Variables: { user: User } };
 const app = new Hono<V>();
 
+// A staging copy says so on every page. On production this does nothing.
+app.use("*", stagingRibbon());
 app.use("*", securityHeaders({ noindex: true, frame: ["'self'", "blob:"], permissions: "camera=(), microphone=(self), fullscreen=(self), geolocation=(), payment=(), usb=()" }));
 app.use("*", shield("internal", (e) => e.DB, { allowGoodBots: false }));
 app.use("/api/*", sameOrigin());
@@ -83,7 +88,7 @@ app.use("/api/meet/*", guard);
 app.use("/api/meet", guard);
 app.use("/api/confluence/*", guard);
 app.use("/api/confluence", guard);
-for (const p of ["dash", "ops", "workspace", "briefs", "clienttools", "grow", "people", "vault"]) { app.use(`/api/${p}`, guard); app.use(`/api/${p}/*`, guard); }
+for (const p of ["dash", "ops", "workspace", "briefs", "clienttools", "grow", "people", "vault", "settings", "train"]) { app.use(`/api/${p}`, guard); app.use(`/api/${p}/*`, guard); }
 app.use("/oauth/*", guard);
 app.route("/api/vault/drive", driveApi);
 app.route("/oauth/drive", drivePages);
@@ -113,6 +118,8 @@ app.route("/api/clienttools", clientTools);
 app.route("/api/grow", grow);
 app.route("/api/people", people);
 app.route("/api/vault", vault);
+app.route("/api/settings", settings);
+app.route("/api/train", train);
 app.route(
   "/api/learn",
   learnApi({
@@ -153,7 +160,8 @@ app.get("/sso/meet", async (c) => {
   const t = await signMeet(c.env.MEET_SIGNING_KEY, { r: "sso", role: "member", n: u.name || u.email, e: u.email, x: Date.now() + 60_000, j });
   await auditFull(c as any, c.env.DB, u.id, "meet.sso.issued", null);
   const next = c.req.query("next");
-  const meet = new URL(c.req.url).hostname.endsWith("kayaksa.com") ? "https://meet.kayaksa.com" : "http://localhost:8704";
+  // A staging portal names its own Meet in MEET_URL, so a staging ticket is never carried to the live Meet.
+  const meet = meetUrlFrom(c.env, c.req.url);
   c.header("Cache-Control", "no-store");
   c.header("Referrer-Policy", "no-referrer");
   return c.redirect(`${meet}/auth/sso?t=${encodeURIComponent(t)}${next && /^\/[a-z0-9#/_-]*$/i.test(next) ? `&next=${encodeURIComponent(next)}` : ""}`, 302);
