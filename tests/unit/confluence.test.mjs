@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { buildSync } from "esbuild";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const bundle = (src, name) => {
   const out = join(tmpdir(), `${name}-${process.pid}.mjs`);
@@ -82,21 +83,74 @@ test("the December 2026 draft follows the desk's rules for a story", () => {
   assert.ok(!text.includes("—"), "no em dashes");
 });
 
-test("the December articles carry the same fields as November's, and their sources", () => {
-  const nov = DATA.articles.find((a) => a.id === "uae-e-invoicing-january");
+// The four December articles are held back from the website until a second reader has checked their facts (the
+// owner's decision of 3 December 2026). While the held file exists they must be in it and nowhere the site reads;
+// once `node scripts/held-articles.mjs restore 2026-12-articles` has been run they must be back in site-data.json.
+// Either way each article keeps the form the November articles have.
+const HELD_FILE = new URL("../../apps/www/content/held/2026-12-articles.json", import.meta.url);
+const HELD = existsSync(HELD_FILE) ? JSON.parse(readFileSync(HELD_FILE, "utf8")) : null;
+const heldArticles = HELD ? HELD.articles.map((x) => x.article) : [];
+const wellFormed = (a, id) => {
+  const nov = DATA.articles.find((x) => x.id === "uae-e-invoicing-january");
+  assert.deepEqual(Object.keys(a), Object.keys(nov), `${id} has the same fields as November's articles`);
+  assert.match(a.published_at, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(DATA.sections.some((s) => s[0] === a.section), `${id} sits in an existing section`);
+  assert.ok(DATA.clusters.some((c) => c.id === a.cluster), `${id} sits in an existing cluster`);
+  assert.ok(a.sources.length >= 2);
+  for (const s of a.sources) { assert.equal(s.length, 2); assert.match(s[1], /^https:\/\//); }
+  assert.ok(a.body.some((p) => p.startsWith("## ")) && !a.body.join(" ").includes("—"));
+  assert.ok(M.DRAFTS["2026-12"].stories.some((s) => s.id === id), `${id} is also a story in the draft issue`);
+};
+
+test("each December article is in exactly one place, held or published, and is well formed there", () => {
   for (const id of DEC) {
-    const a = DATA.articles.find((x) => x.id === id);
-    assert.ok(a, `${id} is in the articles`);
-    assert.deepEqual(Object.keys(a), Object.keys(nov));
-    assert.equal(a.published_at, "2026-12-03");
-    assert.ok(DATA.sections.some((s) => s[0] === a.section), `${id} sits in an existing section`);
-    assert.ok(DATA.clusters.some((c) => c.id === a.cluster), `${id} sits in an existing cluster`);
-    assert.ok(a.sources.length >= 2);
-    for (const s of a.sources) { assert.equal(s.length, 2); assert.match(s[1], /^https:\/\//); }
-    assert.ok(a.body.some((p) => p.startsWith("## ")) && !a.body.join(" ").includes("—"));
-    assert.ok(M.DRAFTS["2026-12"].stories.some((s) => s.id === id), `${id} is also a story in the draft issue`);
+    const live = DATA.articles.find((x) => x.id === id), held = heldArticles.find((x) => x.id === id);
+    assert.ok(!!live !== !!held, `${id} is ${live && held ? "both held and published" : "neither held nor published"}`);
+    wellFormed(live || held, id);
   }
   const ids = DATA.articles.map((a) => a.id);
   assert.equal(new Set(ids).size, ids.length, "article ids are unique");
   for (const id of ["growth-and-risk", "dpdp-six-months-to-go", "listing-abroad-wider-door", "uae-e-invoicing-january", "why-confluence"]) assert.ok(ids.includes(id), `${id} is still there`);
+});
+
+test("held articles: the held file is complete, and nothing the website ships mentions them", { skip: !HELD && "nothing is held" }, () => {
+  assert.deepEqual(Object.keys(HELD), ["note", "held_on", "reason", "articles"]);
+  assert.match(HELD.held_on, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(HELD.reason.length > 20 && HELD.note.includes("node scripts/held-articles.mjs restore 2026-12-articles"), "the file says why it exists and how to undo it");
+  assert.deepEqual(heldArticles.map((a) => a.id), DEC);
+  assert.deepEqual(HELD.articles.map((x) => x.after), ["growth-and-risk", ...DEC.slice(0, 3)], "each remembers the article it followed");
+  // The site is built from apps/www/src (the worker) and apps/www/public (the files it serves). Neither may name
+  // the held folder, a held article's address or its headline. The draft issue lives in apps/www/content, has the
+  // same subjects under its own titles, and is covered by the tests above and the website suite.
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (["_shared", "vendor"].includes(e.name) ? [] : walk(join(dir, e.name))) : [join(dir, e.name)]));
+  const WWW = new URL("../../apps/www/", import.meta.url).pathname;
+  const shipped = [...walk(join(WWW, "src")), ...walk(join(WWW, "public"))].filter((f) => /\.(ts|js|mjs|json|html|css|txt|xml|svg|webmanifest)$/.test(f));
+  assert.ok(shipped.length > 20, "the website's files were found");
+  for (const f of shipped) {
+    const text = readFileSync(f, "utf8");
+    assert.ok(!text.includes("content/held"), `${f} must not read the held folder`);
+    for (const a of heldArticles) assert.ok(!text.includes(`insights/${a.id}`) && !text.includes(`"${a.id}"`) && !text.includes(a.title), `${f} must not mention the held article "${a.title}"`);
+  }
+});
+
+test("held articles: one command puts them back exactly where they were, and holding them again changes nothing", { skip: !HELD && "nothing is held" }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "held-"));
+  const site = join(tmp, "site-data.json"), dir = join(tmp, "held");
+  mkdirSync(dir);
+  const before = readFileSync(new URL("../../apps/www/src/site-data.json", import.meta.url), "utf8");
+  writeFileSync(site, before);
+  writeFileSync(join(dir, "2026-12-articles.json"), readFileSync(HELD_FILE));
+  const run = (...args) => execFileSync(process.execPath, [new URL("../../scripts/held-articles.mjs", import.meta.url).pathname, ...args], { env: { ...process.env, HELD_SITE_DATA: site, HELD_DIR: dir }, stdio: "pipe" }).toString();
+  try {
+    assert.match(run("restore", "2026-12-articles"), /Restored 4 article/);
+    const back = JSON.parse(readFileSync(site, "utf8"));
+    assert.deepEqual(back.articles.slice(0, 6).map((a) => a.id), ["growth-and-risk", ...DEC, "dpdp-six-months-to-go"]);
+    assert.equal(back.articles.length, DATA.articles.length + 4);
+    assert.ok(!existsSync(join(dir, "2026-12-articles.json")), "the held file is removed once the articles are back");
+    for (const id of DEC) assert.deepEqual(back.articles.find((a) => a.id === id), heldArticles.find((a) => a.id === id), `${id} comes back word for word`);
+    assert.throws(() => run("restore", "2026-12-articles"), "a second restore has nothing to do and says so");
+    assert.match(run("hold", "2026-12-articles", HELD.reason, ...DEC), /Held 4 article/);
+    assert.equal(readFileSync(site, "utf8"), before, "holding them again gives back today's site-data.json, byte for byte");
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "2026-12-articles.json"), "utf8")).articles, HELD.articles);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

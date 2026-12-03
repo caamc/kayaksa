@@ -3,7 +3,7 @@
 // that file without those two bindings (and with the D1 migrations applied); every check here passes without them.
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kayPlugChecks } from "./lib/www-kay-plugs.mjs";
@@ -67,11 +67,31 @@ await page.click('[data-k="text"]');
 // SSR content for crawlers
 const raw = await (await page.request.get(BASE + "/insights/growth-and-risk")).text();
 check(raw.includes("<h1>Growth and risk are one decision</h1>") && raw.includes('"@type":"Article"'), "articles are server-rendered with structured data");
-// The December 2026 articles: crawlers get each one with its sources, and the page shows the same number of
-// sources, the date and the general-information notice.
+// The December 2026 articles. The owner held them back on 3 December 2026 until a second reader has checked their
+// facts. While apps/www/content/held/2026-12-articles.json exists, each one's address must answer "not found" and
+// nothing the site sends may name it. Once they are restored (node scripts/held-articles.mjs restore
+// 2026-12-articles), each must again be sent to crawlers with its sources and show the same number of sources,
+// the date and the general-information notice on the page.
+const HELD_FILE = new URL("../../apps/www/content/held/2026-12-articles.json", import.meta.url);
+const HELD = existsSync(HELD_FILE) ? JSON.parse(readFileSync(HELD_FILE, "utf8")).articles.map((x) => x.article.id) : [];
+const map = await (await page.request.get(BASE + "/sitemap.xml")).text();
+// Everything a visitor, a search engine or an AI assistant is sent that lists articles: the sitemap (IndexNow is fed
+// from it), the summary for AI assistants, and the home and Insights pages with the site data they carry.
+const lists = [map, ...(await Promise.all(["/llms.txt", "/", "/insights"].map(async (p) => (await page.request.get(BASE + p)).text())))];
+await page.goto(BASE + "/insights");
+await page.waitForSelector("#lib .acard", { timeout: 10000 });
+const library = (await page.textContent("#lib")) + " " + (await page.$$eval("#lib a", (as) => as.map((a) => a.getAttribute("href")).join(" ")));
 const DEC = { "gst-e-invoicing-reverse-charge": ["E-invoicing reaches reverse charge on 1 January", 4], "uae-e-invoicing-three-changes": ["UAE e-invoicing: three changes before go-live", 6], "csr-draft-rules-what-counts": ["CSR: what the draft rules would stop counting", 2], "exporting-services-new-paperwork": ["Exporting services: the paperwork has changed", 3] };
 for (const [id, [title, n]] of Object.entries(DEC)) {
-  const sent = await (await page.request.get(`${BASE}/insights/${id}`)).text();
+  const answer = await page.request.get(`${BASE}/insights/${id}`);
+  const sent = await answer.text();
+  if (HELD.includes(id)) {
+    await page.goto(`${BASE}/insights/${id}`);
+    await page.waitForSelector("#main .page:not(.ssr), #main .hero", { timeout: 10000 }).catch(() => {});
+    const onPage = (await page.textContent("body")) || "";
+    check(answer.status() === 404 && !sent.includes(title) && !onPage.includes(title) && lists.every((t) => !t.includes(id) && !t.includes(title)) && !library.includes(id) && !library.includes(title), `held article "${title}" is not served: its address answers "not found", and no page, list, sitemap or summary names it`);
+    continue;
+  }
   const list = (sent.match(/<h2>Sources<\/h2><ul>(.*?)<\/ul><\/article>/s) || [])[1] || "";
   await page.goto(`${BASE}/insights/${id}`);
   await page.waitForSelector(".art-sources li a", { timeout: 10000 }).catch(() => {});
@@ -79,10 +99,20 @@ for (const [id, [title, n]] of Object.entries(DEC)) {
   const note = (await page.textContent(".art-note").catch(() => "")) || "";
   check(sent.includes(`<h1>${title}</h1>`) && (list.match(/<li><a href="https:\/\//g) || []).length === n && shown.length === n && shown.every((h) => h.startsWith("https://")) && note.includes("Published 3 December 2026") && note.includes("General information, not legal advice"), `article "${title}" renders with its ${n} sources, for crawlers and on the page`);
 }
-// The December issue is a draft: its address leads to the released issue, and the sitemap lists the new articles but not the draft.
+// What Kay is told is built from the same data: she must not know a held article either.
+if (HELD.length) {
+  const { buildSync } = createRequire(import.meta.url)("esbuild");
+  const out = join(tmpdir(), `kay-held-${process.pid}.mjs`);
+  buildSync({ entryPoints: [new URL("../../apps/www/src/kay.ts", import.meta.url).pathname], bundle: true, format: "esm", platform: "neutral", outfile: out, logLevel: "error" });
+  const K = (await import(out)).kayKnowledge(JSON.parse(readFileSync(new URL("../../apps/www/src/site-data.json", import.meta.url), "utf8")));
+  rmSync(out, { force: true });
+  check(K.includes("[/insights/dpdp-six-months-to-go]") && HELD.every((id) => !K.includes(id) && !K.includes(DEC[id][0])), "Kay is told about the published articles and nothing about the held ones");
+}
+// The December issue is a draft: its address leads to the released issue, a made-up preview code opens nothing, and
+// the sitemap lists the draft nowhere and only those December articles that are not held.
 const draft = await page.request.get(BASE + "/confluence/2026-12", { maxRedirects: 0 });
-const map = await (await page.request.get(BASE + "/sitemap.xml")).text();
-check(draft.status() === 302 && /\/confluence\/2026-11$/.test(draft.headers().location || "") && !map.includes("/confluence/2026-12") && map.includes("/confluence/2026-11") && Object.keys(DEC).every((id) => map.includes(`/insights/${id}`)), "the draft December issue is not public, and the new articles are in the sitemap");
+const guess = await page.request.get(BASE + "/confluence/2026-12?preview=" + "0".repeat(48), { maxRedirects: 0 });
+check(draft.status() === 302 && /\/confluence\/2026-11$/.test(draft.headers().location || "") && guess.status() === 404 && !(await guess.text()).includes("CONFLUENCE") && !map.includes("/confluence/2026-12") && map.includes("/confluence/2026-11") && Object.keys(DEC).every((id) => map.includes(`/insights/${id}`) === !HELD.includes(id)), "the draft December issue is not public, and the sitemap lists only the December articles that are not held");
 const nf = await page.request.get(BASE + "/no-such-page");
 check(nf.status() === 404, "unknown pages return 404");
 const h = (await page.request.get(BASE + "/")).headers();
