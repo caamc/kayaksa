@@ -69,7 +69,9 @@ meet.get("/:id", async (c) => {
   if (!m) return c.json({ error: "Meeting not found." }, 404);
   const [att, tr, mi, rec, fb] = await D.batch([
     D.prepare("SELECT name, email, role, joined_at, left_at FROM attendance WHERE meeting_id = ? ORDER BY id").bind(id),
-    D.prepare("SELECT at, speaker, text, text_en, lang FROM transcript WHERE meeting_id = ? ORDER BY id LIMIT 5000").bind(id),
+    // `at` is when a line was spoken, so this reads in spoken order. (Only columns Meet has always had are
+    // named here, so the portal can be published before or after Meet's own database change.)
+    D.prepare("SELECT at, speaker, text, text_en, lang FROM transcript WHERE meeting_id = ? ORDER BY at, id LIMIT 5000").bind(id),
     D.prepare("SELECT summary, created_at FROM minutes WHERE meeting_id = ?").bind(id),
     // Every column, so this page works whether or not Meet's newest columns (how it ended, its type) are there yet.
     D.prepare("SELECT * FROM recordings WHERE meeting_id = ? ORDER BY started_at").bind(id),

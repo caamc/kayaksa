@@ -617,7 +617,7 @@ main:focus{outline:none}
 .phero .tplate{margin:0;position:relative;width:min(100%,420px);padding:26px 26px 44px;clip-path:polygon(0 0,100% 0,100% 88%,92% 100%,0 100%)}
 .phero .tplate .lgo{height:auto;max-height:240px}
 .phero .tplate:has(.lgo-seecounter){width:540px;max-width:100%}
-.phero .tplate:has(.lgo-nexapair),.phero .tplate:has(.lgo-sayusnow),.phero .tplate:has(.lgo-docuvow){width:520px;max-width:100%}
+.phero .tplate:has(.lgo-nexapair),.phero .tplate:has(.lgo-sayusnow),.phero .tplate:has(.lgo-docuvow),.phero .tplate:has(.lgo-meet),.phero .tplate:has(.lgo-graphiq){width:520px;max-width:100%}
 .replay{position:absolute;left:18px;bottom:10px;display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:4px 6px;font-size:.78rem;font-weight:600;color:#4E6470;letter-spacing:.04em}
 .replay .ico{width:14px;height:14px}
 .replay:hover{color:#0E2F3C}
@@ -1051,3 +1051,9 @@ main:focus{outline:none}
 .art-sources{padding-left:1.1em;font-size:.95rem}
 .art-sources li{margin:.35em 0;overflow-wrap:anywhere}
 .art-note{font-size:.88rem;color:var(--muted);margin-top:1.2em}
+/* Coming Soon: one tag for every solution that has "status": "soon" in site-data.json (drawn by soonTag in site.js) */
+.soon-tag{display:inline-block;flex:none;background:var(--saffron,#EE9B1E);color:#0E2F3C;font:800 .66rem/1.2 var(--sans);font-stretch:100%;letter-spacing:.1em;text-transform:uppercase;padding:4px 8px;white-space:nowrap;vertical-align:middle}
+.pmark{flex-wrap:wrap}
+.phero .eyebrow+.soon-tag{margin-left:12px}
+.soon-note{margin-top:18px;max-width:60ch;color:rgba(255,255,255,.9);font-size:.95rem}
+.soon-note a{color:#fff;font-weight:700}

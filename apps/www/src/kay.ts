@@ -25,13 +25,19 @@ export function kayKnowledge(d: SiteData): string {
   L.push("\nSIX SERVICE CLUSTERS (page path in brackets):");
   for (const c of d.clusters) {
     L.push(`- ${c.name} [/services/${c.id}]: ${c.intro || c.line || ""}${c.note ? ` IMPORTANT: ${c.note} If asked for legal advice or an opinion, say Kayak can support the work with research, evidence and drafting support, but the advice itself must come from an advocate.` : ""}`);
-    for (const v of (SERVICES as any[]).filter((x: any) => x.cluster === c.id)) L.push(`  - ${v.name} [/services/${c.id}/${v.slug}]: ${v.summary} When to call: ${v.when.join("; ")}.`);
+    for (const v of (SERVICES as any[]).filter((x: any) => x.cluster === c.id)) L.push(`  - ${v.name} [/services/${c.id}/${v.slug}]: ${v.summary} When to call: ${v.when.join("; ")}.${v.engagements ? ` Kinds of engagement: ${v.engagements.map((r: any) => `${r[0]} (${r[1]})`).join("; ")}. Describe this service in overall terms: do not list the individual checks or sources, and never promise a turnaround time, a price or that a review is exhaustive. The work relies on lawful public sources and information shared with consent.` : ""}`);
   }
   L.push("\nKAYAK SOLUTIONS (Thought, Designed and Developed in India for the World; built by Kayak Technology Solutions):");
+  // A solution with "status": "soon" in site-data.json is not open to new customers yet; Kay must say so and must not offer a demo, a price or a sign-in.
+  const kaySites = (t: any) => {
+    const sites: string[][] = t.sites || (t.site ? [["", t.site]] : []);
+    if (t.status === "soon") return ` STATUS: COMING SOON. It is not open to new customers yet: do not offer a demo, a price or a sign-in; offer to pass on the visitor's interest.${sites.length ? ` People can read about it at ${sites.map((x) => x[1]).join(", ")}.` : ""}`;
+    return sites.length > 1 ? ` Live at ${sites.map((x) => `${x[1]} (${x[0]})`).join(" and ")}.` : sites.length ? ` Live at ${sites[0][1]}.` : " Live: ask for a demo through the contact page.";
+  };
   for (const t of d.tools) {
     const live = (t.modules || []).filter((m: any) => !String(m[2]).startsWith("[")).map((m: any) => m[1]);
     const planned = (t.modules || []).filter((m: any) => String(m[2]).startsWith("[")).map((m: any) => m[1]);
-    L.push(`- ${t.name}, ${t.kind} [/solutions/${t.id}]: ${t.line} Modules: ${live.join(", ")}${planned.length ? `. Planned: ${planned.join(", ")}` : ""}.${t.site ? ` Live at ${t.site}.` : ""}${t.soon ? ` ${t.soon} coming soon.` : ""} For: ${(t.for || []).join(", ")}.`);
+    L.push(`- ${t.name}, ${t.kind} [/solutions/${t.id}]: ${t.line} Modules: ${live.join(", ")}${planned.length ? `. Planned: ${planned.join(", ")}` : ""}.${kaySites(t)} For: ${(t.for || []).join(", ")}.`);
   }
   L.push("\nINDUSTRIES: wide industry and sector exposure across sector families: " + d.groups.map((g: any) => g.name).join("; ") + " [/industries]. Never quote a number of industries.");
   L.push("\nCONFLUENCE, Kayak's monthly magazine (first Tuesday of the month) [/insights]. Articles:");
@@ -140,7 +146,7 @@ export async function openaiSpeak(env: Env, text: string, lang?: string, model?:
 export async function geminiTranscribe(env: Env, buf: ArrayBuffer, type: string, model?: string) {
   const r = await fetch(`${GEMINI}/${model || "gemini-flash-lite-latest"}:generateContent`, {
     method: "POST", headers: { "x-goog-api-key": kai(env).key("google"), "Content-Type": "application/json" },
-    body: JSON.stringify({ contents: [{ role: "user", parts: [{ inlineData: { mimeType: type, data: b64(buf) } }, { text: "Transcribe exactly what the speaker says, in the language and script they use (Indian English, Hindi or Hinglish are common). Names you may hear: Kayak, Kay, SayUsNow, SeeCounter, NexaPair, DocuVow, DPDP, SEBI, RBI. Reply with the transcript only, nothing else. If there is no speech, reply with nothing." }] }], generationConfig: { temperature: 0 } }),
+    body: JSON.stringify({ contents: [{ role: "user", parts: [{ inlineData: { mimeType: type, data: b64(buf) } }, { text: "Transcribe exactly what the speaker says, in the language and script they use (Indian English, Hindi or Hinglish are common). Names you may hear: Kayak, Kay, SayUsNow, SeeCounter, NexaPair, DocuVow, Meet by Kayak, GraphIQ, DPDP, SEBI, RBI. Reply with the transcript only, nothing else. If there is no speech, reply with nothing." }] }], generationConfig: { temperature: 0 } }),
   });
   if (!r.ok) throw new Error(`gemini ${r.status}`);
   const j: any = await r.json();
@@ -166,7 +172,7 @@ export function redact(t: string) {
 }
 
 const SMALL_TALK = /^(hi|hii+|hello|hey|hola|namaste|namaskar|good (morning|afternoon|evening|night)|thanks?|thank you|thx|ok(ay)?|cool|great|nice|bye|see you|how are you|who are you|what('?s| is) your name|are you (a )?(bot|human|ai|real)|kya haal|kaise ho|shukriya|dhanyavad)\b/i;
-const SUBSTANCE = /(dpdp|sebi|rbi|fema|gst|tax|audit|board|director|compliance|fraud|forensic|counterfeit|diligence|valuation|m&a|acquisition|merger|risk|policy|regulat|law|legal|contract|invest|fund|proposal|fee|price|cost|kayak|service|nexapair|sayusnow|seecounter|docuvow|esg|brsr|ai governance|crisis|whistle|posh|data protection)/i;
+const SUBSTANCE = /(dpdp|sebi|rbi|fema|gst|tax|audit|board|director|compliance|fraud|forensic|counterfeit|diligence|valuation|m&a|acquisition|merger|risk|policy|regulat|law|legal|contract|invest|fund|proposal|fee|price|cost|kayak|service|nexapair|sayusnow|seecounter|docuvow|graphiq|meet by kayak|esg|brsr|ai governance|crisis|whistle|posh|data protection)/i;
 function isSmallTalk(q: string, turns: number) {
   const t = q.trim();
   if (SUBSTANCE.test(t)) return false;

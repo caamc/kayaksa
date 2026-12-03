@@ -1,10 +1,22 @@
 # Installers for Meet by Kayak. Built by .github/workflows/desktop.yml on GitHub's macOS and Windows runners.
+# The release steps, including how each installer is tested, are in RELEASE.md.
 appId: com.kayaksa.meet
 productName: Meet by Kayak
 copyright: © Kayak Strategic Advisors Private Limited
 directories: { output: dist, buildResources: build }
 files: [src/**/*, package.json]
 asar: true
+# Fuses: switches inside the Electron program itself, set here at packaging time and fixed from then on.
+# test/fuses.js reads them back out of the packaged app, and the workflow fails the build if one is wrong.
+electronFuses:
+  runAsNode: false                               # ELECTRON_RUN_AS_NODE cannot turn the app into a general-purpose Node.js
+  enableNodeOptionsEnvironmentVariable: false    # NODE_OPTIONS and NODE_EXTRA_CA_CERTS are ignored
+  enableNodeCliInspectArguments: false           # --inspect and the like cannot attach a debugger to the app
+  onlyLoadAppFromAsar: true                      # the app's code is loaded from app.asar and from nowhere else
+  enableEmbeddedAsarIntegrityValidation: true    # and app.asar must match the hash sealed into the program (Windows and macOS)
+  grantFileProtocolExtraPrivileges: false        # the app's own screens come from kayak-app://, so file:// pages get no special rights
+  # enableCookieEncryption is left as Electron ships it (off). Turning it on cannot be undone: a later build
+  # without it would lose everyone's sign-in. Decide it on its own, after this release has settled.
 protocols:
   - name: Meet by Kayak
     schemes: [kayakmeet]
@@ -29,7 +41,9 @@ mac:
     NSCameraUsageDescription: Meet by Kayak uses your camera so others in a meeting can see you.
     NSMicrophoneUsageDescription: Meet by Kayak uses your microphone so others in a meeting can hear you.
     NSScreenCaptureUsageDescription: Meet by Kayak needs screen recording permission to share your screen when you choose to.
-    LSMinimumSystemVersion: "11.0"
+    # Asked for by macOS 14.2 and later before an app may capture what the computer is playing.
+    NSAudioCaptureUsageDescription: Meet by Kayak can include your computer's sound when you share your screen and choose to.
+    LSMinimumSystemVersion: "13.0"   # Electron 44 and later need macOS 13 (Ventura)
 dmg:
   title: Meet by Kayak
   background: build/dmg-background.png
@@ -44,6 +58,9 @@ win:
     - { target: nsis, arch: [x64, arm64] }
     - { target: msi, arch: [x64] }        # for IT teams deploying through Intune or Group Policy
   icon: build/icon.ico
+  # The installed app only accepts an update whose signature is valid and names this publisher
+  # (electron-updater checks it; main.js refuses to update at all if the name is missing).
+  verifyUpdateCodeSignature: true
   signtoolOptions:
     publisherName: Kayak Strategic Advisors Private Limited
   artifactName: Meet-by-Kayak-Setup-${version}-${arch}.${ext}

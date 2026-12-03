@@ -28,6 +28,7 @@ import { driveApi, drivePages } from "./gdrive";
 import { settings } from "./aisettings";
 import { train } from "./train";
 import { signMeet } from "../../../packages/core/src/meettoken";
+import { signinHousekeeping } from "../../../packages/core/src/signin-policy";
 import { stagingRibbon, meetUrlFrom } from "../../../packages/core/src/site";
 import { sweepTails } from "../../../packages/core/src/recording";
 
@@ -205,9 +206,13 @@ export default {
     // Kayak Meet housekeeping (meet.kayaksa.com has no cron of its own; the account allows five).
     if (env.MEET_DB) {
       await pruneSecurity(env.MEET_DB).catch(() => {});
-      // Short rate-limit counters are cleared; today's count of wrong sign-in codes per email is kept, so the
-      // daily limit on guessing a code can't be reset by this job. Sessions past their expiry are removed.
+      // Short rate-limit counters are cleared. Sign-in counters are not short: today's counts of wrong codes and
+      // of emailed sign-in links stay, so this job cannot hand a guesser a fresh allowance; counts from earlier
+      // days, and known browsers and emailed links past their expiry, are removed. (codefail: is where the
+      // count was kept until December 2026. Today's are left alone in case Meet is published after this portal.)
       await env.MEET_DB.prepare("DELETE FROM rate_limits WHERE key NOT LIKE 'codefail:%' OR window < ?").bind(Math.floor(Date.now() / 86_400_000)).run().catch(() => {});
+      for (const s of signinHousekeeping(Date.now())) await env.MEET_DB.prepare(s.sql).bind(...s.bind).run().catch(() => {});
+      // Sessions past their expiry are removed.
       await env.MEET_DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date().toISOString()).run().catch(() => {});
       await env.MEET_DB.prepare("UPDATE meetings SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE status = 'live' AND started_at < ?").bind(new Date().toISOString(), new Date(Date.now() - 12 * 3_600_000).toISOString()).run().catch(() => {});
     }

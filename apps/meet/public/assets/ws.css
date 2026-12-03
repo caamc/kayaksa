@@ -197,6 +197,11 @@ dialog .foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .toasts{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:grid;gap:8px;z-index:60}
 .toast{background:var(--rail);color:#fff;padding:10px 16px;box-shadow:0 8px 30px #0004;font-weight:600;max-width:min(560px,90vw)}
+/* One line for people on a desktop app that is being replaced (ws.js, oldDesktopNotice). It sits above the toasts and stays until closed. */
+.deskbar{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:59;display:flex;gap:10px;align-items:center;width:max-content;max-width:calc(100vw - 32px);padding:8px 8px 8px 16px;border-radius:14px;border-left:3px solid #EE9B1E;background:#FBEBCD;color:#0E2F3C;box-shadow:0 8px 30px #0004;font-size:.9rem;font-weight:600;line-height:1.4}
+.deskbar button{all:unset;flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;cursor:pointer}
+.deskbar button:hover{background:#0E2F3C1a}.deskbar button:focus-visible{outline:2px solid #0E2F3C;outline-offset:1px}
+.deskbar .ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 
 /* responsive */
 @media (max-width:1100px){.ws{grid-template-columns:68px 240px minmax(0,1fr)}.panel{position:fixed;right:0;top:0;bottom:0;z-index:20;box-shadow:-20px 0 60px #0003}}

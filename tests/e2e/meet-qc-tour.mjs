@@ -112,6 +112,72 @@ const anon = await (await ctx(browser)).newPage();
 await anon.goto(BASE + "/selftest"); ok(anon.url().includes("/login"), "the self-test asks signed-out visitors to sign in");
 await anon.goto(BASE + "/studio"); ok(anon.url().includes("/login"), "Meet Studio asks signed-out visitors to sign in");
 
+// The desktop app's downloads are switched on and off in one place, public/assets/desktop-release.js. These
+// checks read the switch and expect what it says: paused (December 2026, while the app is rebuilt on a
+// supported Electron) means no page offers a download and each says why; open means the buttons are back.
+console.log("The desktop app's downloads");
+{
+  const c = await ctx(browser); const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`downloads: ${e.message}`));
+  await p.goto(BASE + "/download", { waitUntil: "load" }); await sleep(1200);
+  const sw = await p.evaluate(async () => { const m = await import("/assets/desktop-release.js"); return { state: m.DESKTOP_DOWNLOADS, from: m.DESKTOP_SAFE_FROM, notice: m.DESKTOP_PAUSED_NOTICE, old: m.DESKTOP_OLD_APP_NOTICE }; });
+  const paused = sw.state !== "open";
+  const seen = (page) => page.evaluate(() => {
+    const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+    return { links: [...document.querySelectorAll('a[href^="/download/latest"]')].filter(vis).length,
+      offers: [...document.querySelectorAll("a, button")].filter((e) => vis(e) && /get the desktop app|download for (windows|mac)|download the msi|download for arm|install on desktop/i.test(e.textContent)).map((e) => e.textContent.trim()),
+      text: document.body.innerText.replace(/\s+/g, " ") };
+  });
+  const get = (path) => p.request.get(BASE + path, { headers: { "User-Agent": UA }, maxRedirects: 0 });
+  const dl = await seen(p), rel = await (await get("/download/release.json")).json(), latest = await get("/download/latest/win");
+  await shot(p, "tour-desk-download-switch");
+  ok(/security/i.test(sw.notice) && /browser/i.test(sw.notice) && /every feature/i.test(sw.notice) && /installs? itself/i.test(sw.notice) && sw.notice.length < 260, "the pause notice says why, what to use meanwhile, and that the update will install itself");
+  if (paused) {
+    ok(dl.links === 0 && dl.offers.length === 0 && dl.text.includes(sw.notice) && /Use Meet in your browser/.test(dl.text), `while downloads are paused the download page offers none and shows the notice${dl.offers.length ? ": " + dl.offers.join(" | ") : ""}`);
+    ok(rel.version === null && rel.paused === true && latest.status() === 302 && latest.headers().location === "/download", "the server offers none either: no release is reported and the \"latest\" links lead back to the notice");
+    await p.goto(BASE + "/", { waitUntil: "load" }); await sleep(1200);
+    const home = await seen(p);
+    ok(home.links === 0 && home.offers.length === 0, `the product page does not offer the desktop app while it is paused${home.offers.length ? ": " + home.offers.join(" | ") : ""}`);
+  } else {
+    ok(rel.version ? dl.links >= 2 && !dl.text.includes(sw.notice) : /being prepared for release/.test(dl.text), "with downloads open the download page offers the installers, or says none is released yet");
+    ok(rel.paused !== true && latest.status() === 302, "the server reports the release and the \"latest\" links answer");
+  }
+  ok((await get("/download/win/Meet-by-Kayak-Setup-1.1.0-x64.exe")).status() === 410 && (await get("/download/mac/Meet%20by%20Kayak-1.1.0-universal.dmg")).status() === 410 && (await get("/download/win/Meet-by-Kayak-Setup-1.1.0.msi")).status() === 410,
+    "installers from before the rebuilt app are refused outright, whatever the switch says");
+  ok((await get(`/download/win/Meet-by-Kayak-Setup-${sw.from}-x64.exe`)).status() === 404 && (await get("/download/win/latest.yml")).status() === 404 && (await get("/download/win/Meet-by-Kayak-Setup-1.1.0-x64.exe.blockmap")).status() === 404,
+    "the rebuilt app's installers and the update files are not refused (there are none in this test's storage, so they are simply not found)");
+  await c.close();
+
+  // In the workspace, in a browser: the account menu and Settings follow the same switch.
+  await A.goto(`${BASE}/app#settings/updates`); await A.reload(); await A.waitForSelector(".rail"); await sleep(900);
+  const upd = await seen(A);
+  await A.click("#meBtn"); await sleep(300);
+  const menu = await seen(A);
+  await A.keyboard.press("Escape");
+  if (paused) ok(upd.offers.length === 0 && upd.text.includes(sw.notice) && menu.offers.length === 0, "in the workspace, Settings shows the same notice and neither it nor the account menu offers the desktop app");
+  else ok(upd.offers.length === 1 && menu.offers.length >= 1, "in the workspace, Settings and the account menu offer the desktop app");
+
+  // Inside a desktop app from before the rebuilt one: a one-line notice. Inside the rebuilt one: none.
+  // (A stand-in for the app's bridge, window.kayakDesktop, in an ordinary browser: no desktop app runs here.)
+  const bridge = (version) => { const f = () => {}; window.kayakDesktop = { platform: "win32", prefs: async () => ({}), setBadge: f, attention: f, notify: f, meeting: f, mini: f, onCommand: () => f,
+    app: { info: async () => ({ version, autoUpdate: true, updateChannel: "latest", locked: [] }), set: async () => ({}), zoom: async () => 1, update: { check: async () => ({}), install: f, onStatus: () => f },
+      downloads: { list: async () => [], open: f, show: f, cancel: f, clear: f, onChange: () => f }, accounts: { list: async () => ({ active: "main", accounts: [{ id: "main", label: "Main account" }] }) }, displays: async () => [], present: async () => true, openDesktopSettings: f } }; };
+  for (const [version, expectNotice] of [["1.1.0", true], [sw.from, false]]) {
+    const dc = await browser.newContext({ userAgent: `${UA} KayakMeetDesktop/${version}`, viewport: { width: 1360, height: 860 }, storageState: await A.context().storageState() });
+    const dp = await dc.newPage(); dp.on("pageerror", (e) => errs.push(`desktop ${version}: ${e.message}`));
+    await dp.addInitScript(bridge, version);
+    await dp.goto(`${BASE}/app`); await dp.waitForSelector(".rail"); await sleep(1200);
+    const bar = await dp.evaluate(() => { const b = document.querySelector(".deskbar"); return b ? { text: b.querySelector("span").textContent, lines: Math.round(b.querySelector("span").getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight)), button: b.querySelector("button").getAttribute("aria-label") } : null; });
+    const a = await audit(dp);
+    if (expectNotice) {
+      await shot(dp, "tour-desk-old-desktop-app");
+      ok(bar && bar.text === sw.old && bar.lines === 1 && !!bar.button && a.sw <= a.iw + 1 && a.unnamed.length === 0, `inside desktop app ${version} the workspace shows the one-line notice, with a named button to hide it${bar ? ` (${bar.lines} line)` : ""}`);
+      ok(/security/i.test(sw.old) && /browser/i.test(sw.old) && /every feature/i.test(sw.old) && /installs? itself/i.test(sw.old), "it says the same: updated for security, use the browser meanwhile, the update installs itself");
+      await dp.click(".deskbar button"); ok((await dp.locator(".deskbar").count()) === 0, "and it can be hidden");
+    } else ok(bar === null, `inside the rebuilt desktop app (${version}) there is no such notice`);
+    await dc.close();
+  }
+}
+
 console.log("script errors:", errs.slice(0, 10));
 ok(errs.length === 0, "no script errors on any screen");
 await browser.close();

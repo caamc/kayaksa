@@ -7,8 +7,8 @@
 <meta name="description" content="Meet by Kayak desktop app for Windows and macOS: private meetings, chat, channels and tasks, with global mute, a floating mini window and taskbar controls.">
 <link rel="canonical" href="https://meet.kayaksa.com/download">
 <meta name="robots" content="index, follow, max-image-preview:large">
-<meta property="og:title" content="Download Meet by Kayak for Windows and Mac"><meta property="og:description" content="Desktop apps for Windows 10 and later (x64 and ARM) and macOS 11 and later, plus an installable web app for phones."><meta property="og:url" content="https://meet.kayaksa.com/download"><meta property="og:image" content="https://meet.kayaksa.com/assets/img/og.jpg"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"Meet by Kayak for Windows","operatingSystem":"Windows 10, Windows 11","applicationCategory":"BusinessApplication","downloadUrl":"https://meet.kayaksa.com/download","fileFormat":"application/x-msdownload","publisher":{"@id":"https://www.kayaksa.com/#org"},"isPartOf":{"@id":"https://meet.kayaksa.com/#app"},"offers":{"@type":"Offer","price":"0","priceCurrency":"INR"}},{"@type":"SoftwareApplication","name":"Meet by Kayak for Mac","operatingSystem":"macOS 11 or later","applicationCategory":"BusinessApplication","downloadUrl":"https://meet.kayaksa.com/download","publisher":{"@id":"https://www.kayaksa.com/#org"},"isPartOf":{"@id":"https://meet.kayaksa.com/#app"},"offers":{"@type":"Offer","price":"0","priceCurrency":"INR"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Meet by Kayak","item":"https://meet.kayaksa.com/"},{"@type":"ListItem","position":2,"name":"Download","item":"https://meet.kayaksa.com/download"}]}]}</script>
+<meta property="og:title" content="Download Meet by Kayak for Windows and Mac"><meta property="og:description" content="Desktop apps for Windows 10 and later (x64 and ARM) and macOS 13 and later, plus an installable web app for phones."><meta property="og:url" content="https://meet.kayaksa.com/download"><meta property="og:image" content="https://meet.kayaksa.com/assets/img/og.jpg"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"Meet by Kayak for Windows","operatingSystem":"Windows 10, Windows 11","applicationCategory":"BusinessApplication","downloadUrl":"https://meet.kayaksa.com/download","fileFormat":"application/x-msdownload","publisher":{"@id":"https://www.kayaksa.com/#org"},"isPartOf":{"@id":"https://meet.kayaksa.com/#app"},"offers":{"@type":"Offer","price":"0","priceCurrency":"INR"}},{"@type":"SoftwareApplication","name":"Meet by Kayak for Mac","operatingSystem":"macOS 13 or later","applicationCategory":"BusinessApplication","downloadUrl":"https://meet.kayaksa.com/download","publisher":{"@id":"https://www.kayaksa.com/#org"},"isPartOf":{"@id":"https://meet.kayaksa.com/#app"},"offers":{"@type":"Offer","price":"0","priceCurrency":"INR"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Meet by Kayak","item":"https://meet.kayaksa.com/"},{"@type":"ListItem","position":2,"name":"Download","item":"https://meet.kayaksa.com/download"}]}]}</script>
 <link rel="icon" href="/_shared/logos/MeetByKayak_Favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/_shared/css/kayak.css">
 <link rel="stylesheet" href="/assets/site.css">
@@ -24,6 +24,7 @@
 .dl-feat b{display:block;margin-bottom:4px}
 kbd{font:600 .8em var(--sans);border:1px solid var(--line-strong);border-bottom-width:2px;padding:1px 6px;background:var(--surface)}
 .note{border-left:3px solid var(--mk-saf);background:var(--warn-bg);padding:12px 16px;margin-top:18px;max-width:70ch}
+.dl-paused{color:var(--mk-deep);font-weight:600;line-height:1.5;margin:22px 0 0}
 </style>
 </head>
 <body class="mk">
@@ -35,8 +36,14 @@ kbd{font:600 .8em var(--sans);border:1px solid var(--line-strong);border-bottom-
     <span class="mk-eyebrow">Desktop app</span>
     <h1>Meet by Kayak for <span id="osname">Windows and Mac</span></h1>
     <p class="mk-lede">Everything in Meet by Kayak, plus what a browser tab can't do: mute yourself from any app, a mini window that floats while you present and stays out of what you share, meeting controls in the Windows taskbar, and unread counts on your dock or taskbar.</p>
-    <div class="dl-cta" id="cta"><a class="mk-btn p" href="/download/latest/win" id="primary">Download for Windows</a><a class="mk-btn g" href="/download/latest/mac" id="secondary">Download for Mac</a></div>
-    <p class="mk-small" style="color:#9DB2B8" id="ver">Free for Kayak employees and invited clients. Or use it in your browser: <a href="/login" style="color:#fff">sign in on the web</a>.</p>
+    <!-- Downloads are switched on and off in one place: assets/desktop-release.js. As written here, with no
+         script, the page shows the notice and offers no download; download.js brings the buttons back when the switch is "open". -->
+    <div class="dl-cta" id="cta" hidden><a class="mk-btn p" href="/download/latest/win" id="primary">Download for Windows</a><a class="mk-btn g" href="/download/latest/mac" id="secondary">Download for Mac</a></div>
+    <div id="paused" role="status">
+      <p class="note dl-paused">The desktop app is being updated for security. Until it is ready, please use Meet in your browser: it has every feature. If you already have the app, the update will install itself when it is ready.</p>
+      <div class="dl-cta"><a class="mk-btn p" href="/login">Use Meet in your browser</a></div>
+    </div>
+    <p class="mk-small" style="color:#9DB2B8" id="ver" hidden>Free for Kayak employees and invited clients. Or use it in your browser: <a href="/login" style="color:#fff">sign in on the web</a>.</p>
   </div>
   <img class="dl-art" src="/_shared/logos/MeetByKayak_AppIcon_macOS.svg" alt="">
 </div></section>
@@ -56,8 +63,8 @@ kbd{font:600 .8em var(--sans);border:1px solid var(--line-strong);border-bottom-
 <section class="mk-sec alt"><div class="mk-wrap">
   <h2>System requirements and installation</h2>
   <div class="dl-plat">
-    <div class="mk-card"><h3>Windows</h3><ul><li>Windows 10 or 11, 64-bit (Intel, AMD or ARM)</li><li>Installs for you alone, no administrator rights needed</li><li>MSI for IT teams deploying with Intune or Group Policy: <a href="/download/latest/msi">download the MSI</a></li><li>ARM laptops: <a href="/download/latest/win-arm">download for ARM64</a></li></ul></div>
-    <div class="mk-card"><h3>macOS</h3><ul><li>macOS 11 Big Sur or later</li><li>One app for Apple silicon and Intel Macs</li><li>Open the download and drag Meet by Kayak into Applications</li><li>The first time you share your screen, allow it in System Settings → Privacy &amp; Security → Screen Recording</li></ul></div>
+    <div class="mk-card"><h3>Windows</h3><ul><li>Windows 10 or 11, 64-bit (Intel, AMD or ARM)</li><li>Installs for you alone, no administrator rights needed</li><li>An MSI for IT teams deploying with Intune or Group Policy<span data-dl hidden>: <a href="/download/latest/msi">download the MSI</a></span></li><li>ARM laptops are supported<span data-dl hidden>: <a href="/download/latest/win-arm">download for ARM64</a></span></li></ul></div>
+    <div class="mk-card"><h3>macOS</h3><ul><li>macOS 13 Ventura or later</li><li>One app for Apple silicon and Intel Macs</li><li>Open the download and drag Meet by Kayak into Applications</li><li>The first time you share your screen, allow it in System Settings → Privacy &amp; Security → Screen Recording</li></ul></div>
     <div class="mk-card"><h3>Phone and tablet</h3><ul><li>There's no app-store app: Meet by Kayak runs as a <b>mobile web app</b> with every feature - meetings, chat, To-Do, Planner and notifications</li><li><b>iPhone and iPad:</b> open meet.kayaksa.com in Safari → Share → Add to Home Screen</li><li><b>Android:</b> open it in Chrome → ⋮ menu → Install app</li><li>It opens full-screen from your home screen, like any other app</li></ul></div>
     <div class="mk-card"><h3>For IT administrators</h3><ul><li>Lock any setting with a policy file: <code>%ProgramData%\Kayak\Meet\policy.json</code> on Windows, <code>/Library/Application Support/Kayak/Meet/policy.json</code> on macOS</li><li>Updates come only from meet.kayaksa.com and never install during a meeting</li><li>No telemetry or crash uploads</li></ul></div>
   </div>

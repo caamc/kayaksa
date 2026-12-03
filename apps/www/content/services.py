@@ -6,10 +6,13 @@ def slug(s):
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", s.lower())).strip("-")
 
 S = []
-def svc(cluster, name, summary, overview, when, what, approach, deliverables, outcomes, s=None, note=None):
+def svc(cluster, name, summary, overview, when, what, approach, deliverables, outcomes, s=None, note=None, engagements=None):
     x = {"cluster": cluster, "slug": s or slug(name), "name": name, "summary": summary, "overview": overview,
          "when": when, "what": what, "approach": approach, "deliverables": deliverables, "outcomes": outcomes}
     if note: x["note"] = note
+    # engagements: the kinds of engagement inside one service, each [name, when a client needs it and what they receive, optional [link key, link label]].
+    # The link key is a solution id ("nexapair") or "svc-" plus a service slug.
+    if engagements: x["engagements"] = engagements
     S.append(x)
 
 STD_APPROACH = None
@@ -268,6 +271,25 @@ svc(C, "Crisis management and business continuity",
   ["Crisis management framework", "Scenario playbooks and continuity plans", "Simulation reports", "Post-incident review"],
   ["Faster, calmer decisions under pressure", "Less damage to trust and operations", "A more resilient organisation"])
 
+svc(C, "Due Diligence & Background Screening Services",
+  "Knowing who you are hiring, appointing, onboarding, backing or buying, before you commit.",
+  ["Before you hire, appoint, onboard, invest or acquire, you need to know who you are dealing with. We look into the people and organisations behind a decision, at a depth that fits what is at stake, and report what we found in plain terms.",
+   "Our work relies on lawful public sources and on information shared with consent. No review can be exhaustive. We say how reliable each finding is and what could not be verified."],
+  ["You are appointing a senior executive, director or key adviser", "You are onboarding a supplier, distributor, agent or partner", "You are about to invest in, acquire or form a joint venture with a business", "A counterparty's ownership, history or reputation is unclear", "A red flag has appeared and you need to know what is behind it"],
+  ["A scope and depth agreed with you before work starts", "Research carried out lawfully, with consent where personal information is involved", "Findings corroborated and graded for reliability", "A clear statement of the limits of each review", "Recommendations on what to do about each risk found"],
+  [["Scope", "Agree who is to be reviewed, why, and how deep the review should go."], ["Research", "Lawful research, in proportion to the risk."], ["Verify", "Corroborate each finding and grade how reliable it is."], ["Report", "Clear findings, their limits and what to do next."]],
+  ["A report with findings, their reliability and the risks they point to", "A statement of the limits of the review", "Recommended next steps"],
+  ["Decisions made knowing who is across the table", "A record of the diligence behind each decision", "Risks seen before the commitment, not after"],
+  engagements=[
+    ["Senior Management Due Diligence", "For boards and investors about to appoint, back or rely on a chief executive, director or other senior leader. You receive an independent view of the person's record and reputation, and of anything the board should weigh before it decides."],
+    ["Ethics & Integrity Due Diligence", "For when you need to know whether a business, its promoters or a prospective partner act with integrity. You receive a clear account of the integrity risks we found and what they mean for the relationship."],
+    ["Pre-acquisition Due Diligence", "For buyers and investors before an acquisition, investment or joint venture. You receive an integrity view of the target and the people behind it, with what it means for price, terms and protection.", ["svc-commercial-financial-and-integrity-due-diligence", "See deal due diligence"]],
+    ["Investigative Due Diligence", "For when a routine review is not enough: a red flag has appeared, the stakes are high or the facts are disputed. You receive a deeper inquiry led by your questions, and a report that separates what is established from what is only alleged."],
+    ["Background Screening", "For employers and boards hiring or appointing people, carried out with the person's consent. You receive a report on whether what you have been told holds up, before the offer or appointment is made."],
+    ["Third-party and Vendor Due Diligence", "For organisations taking on suppliers, distributors, agents and partners. You receive findings and a risk rating for each party, in proportion to its risk, and the results can be held in NexaPair.", ["nexapair", "See NexaPair"]],
+    ["International Due Diligence", "For when the partner, target or executive is overseas. You receive the same kind of review, carried out across jurisdictions through our network.", ["svc-international-due-diligence-and-background-checks", "See international due diligence"]],
+  ])
+
 # ---------------------------------------------------------------- Technology & AI
 C = "technology-ai"
 svc(C, "Digital and data strategy",
@@ -322,10 +344,10 @@ svc(C, "Technology due diligence for deals",
 
 svc(C, "Bespoke platforms and Kayak solutions",
   "Solutions built from our advisory work, thought, designed and developed in India for the world.",
-  ["Some problems are best solved by software that encodes good practice. Our Technology & AI team, with Kayak Technology Solutions, builds and runs platforms that grew directly out of client work: SayUsNow for ethics and compliance, SeeCounter for counterfeiting case intelligence, NexaPair for third-party risk and DocuVow for e-signatures.",
+  ["Some problems are best solved by software that encodes good practice. Our Technology & AI team, with Kayak Technology Solutions, builds and runs platforms that grew directly out of client work: SayUsNow for ethics and compliance, SeeCounter for counterfeiting case intelligence, NexaPair for third-party risk, DocuVow for e-signatures, Meet by Kayak for meetings with clients and GraphIQ for call record analysis.",
    "We also design bespoke tools for clients whose processes deserve more than spreadsheets, and support them in production."],
   ["Your compliance or risk process runs on email and spreadsheets", "You want a proven platform with advisers behind it", "You need a bespoke tool built to your process", "You want to digitise a manual control"],
-  ["Deployment of SayUsNow, SeeCounter, NexaPair and DocuVow", "Configuration to your policies and workflows", "Bespoke tool design and development", "Integration with your existing systems", "Hosting, support and continuous improvement"],
+  ["Deployment of Kayak's solutions as each becomes available", "Configuration to your policies and workflows", "Bespoke tool design and development", "Integration with your existing systems", "Hosting, support and continuous improvement"],
   [["Understand", "Your process and the outcome you need."], ["Configure or build", "Platform set-up or bespoke development."], ["Launch", "Training, data migration and go-live."], ["Support", "Ongoing improvement with our advisers."]],
   ["Configured platform or bespoke tool", "User training and guides", "Integration and data migration", "Support and improvement plan"],
   ["Faster, more consistent processes", "Better evidence and audit trails", "Technology backed by advisory experience"], s="kayak-solutions")
