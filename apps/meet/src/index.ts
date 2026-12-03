@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { securityHeaders, sameOrigin, str, rateLimit } from "../../../packages/core/src/http";
 import { shield, auditFull } from "../../../packages/core/src/shield";
 import { verifyMeet, type MeetClaims } from "../../../packages/core/src/meettoken";
-import { decideAccess, accessFacts, ACCESS_LABEL, type MeetAccess } from "../../../packages/core/src/meetaccess";
+import { decideAccess, accessFacts, accessOf, ACCESS_LABEL, type MeetAccess } from "../../../packages/core/src/meetaccess";
 import { Room } from "./room";
 import { Space } from "./space";
 export { Room, Space };
@@ -63,15 +63,21 @@ async function accessTo(c: any, roomId?: string): Promise<Entry | Refusal> {
   const link = cl && cl.r === id ? cl : null;
   const m = await currentMember(c);
   // Nothing about a meeting, not even whether it exists, is said to someone with neither a link nor a session.
-  if (!link && !m) return t ? REFUSE.link : REFUSE.signin;
+  // (A knock like that on a Highly confidential meeting is still written down.)
+  if (!link && !m) {
+    if (id && ROOM_RE.test(id)) {
+      const row: any = await c.env.DB.prepare("SELECT COALESCE(p.access, m.access) access FROM meetings m LEFT JOIN meetings p ON p.id = m.parent_id WHERE m.id = ? AND m.status != 'cancelled'").bind(id).first();
+      if (row && accessOf(row.access) === "confidential") await auditAccess(c, id, { outcome: "R", reason: t ? "bad_link" : "no_credentials", via: null }, null, null);
+    }
+    return t ? REFUSE.link : REFUSE.signin;
+  }
   if (!id || !ROOM_RE.test(id)) return REFUSE.none;
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(id).first();
   if (!mt) return REFUSE.none;
   if (mt.status === "cancelled") return REFUSE.cancelled;
   const f = await accessFacts(c.env.DB, mt, { email: m?.email, memberId: m?.id, linkEmail: link?.e });
   const d = decideAccess(mt, f.parent, { account: m, inConversation: f.inConversation, host: f.host, link: link ? { role: link.role, email: link.e, inConversation: f.linkInConversation } : null });
-  // Highly confidential: every answer, yes or no, is kept with its reason. Never the title or anything said.
-  if (d.access === "confidential") await auditFull(c as any, c.env.DB, m?.id || null, "meet.access", { room: id, access: d.access, outcome: d.outcome, reason: d.reason, via: d.via, who: (d.via === "link" ? link?.e : m?.email) || null, at: c.req.path.replace(id, ":room").slice(0, 60) });
+  if (d.access === "confidential") await auditAccess(c, id, d, m?.id || null, (d.via === "link" ? link?.e : m?.email) || null);
   if (d.outcome === "R") {
     if (t && !link) return REFUSE.link;
     if (m) return REFUSE.not_invited;
@@ -80,6 +86,9 @@ async function accessTo(c: any, roomId?: string): Promise<Entry | Refusal> {
   const who = d.via === "link" ? { n: link!.n, e: link!.e } : { n: m!.name, e: m!.email };
   return { claims: { r: id, role: d.role!, ...who, x: Date.now() + 12 * 3_600_000, ...(d.outcome === "W" ? { w: true } : {}) }, meeting: mt, access: d.access };
 }
+/** Highly confidential: every answer, yes or no, is kept with its reason. Never the title or anything said. */
+const auditAccess = (c: any, room: string, d: { outcome: string; reason: string; via: string | null }, memberId: string | null, who: string | null) =>
+  auditFull(c as any, c.env.DB, memberId, "meet.access", { room, access: "confidential", outcome: d.outcome, reason: d.reason, via: d.via, who, at: String(c.req.path).replace(room, ":room").slice(0, 60) });
 const refused = (a: Entry | Refusal): a is Refusal => "status" in a;
 async function needRoom(c: any, next: () => Promise<void>) {
   const a = await accessTo(c);

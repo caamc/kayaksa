@@ -197,7 +197,7 @@ test("administrators, super admins and support get nothing for being so", () => 
   assert.equal(A.isParty(ask("open", { account: loaded })), false, "…and is not shown the record of an open meeting they could attend");
   assert.equal(A.isParty(ask("org", { account: loaded })), false, "…or of an organisation meeting");
   is(ask("private", { account: { ...loaded, email: "invited.staff@kayaksa.com" } }), "L", "member", "an administrator who is invited joins like anyone invited");
-  for (const c of CLASSES) is(ask(c, { link: { role: "admin", email: "admin@kayaksa.com" } }), c === "confidential" ? "R" : "R", null, `a link with a made-up role opens nothing (${c})`);
+  for (const c of CLASSES) is(ask(c, { link: { role: "admin", email: "admin@kayaksa.com" } }), "R", null, `a link with a made-up role opens nothing (${c})`);
 });
 
 test("who is shown a meeting's record in the staff portal: the host and invited people only", () => {

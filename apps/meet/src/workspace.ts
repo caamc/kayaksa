@@ -11,7 +11,7 @@ import { Hono } from "hono";
 import { readJson, str, email as cleanEmail, rateLimit } from "../../../packages/core/src/http";
 import { seal, unseal, randomToken, sha256hex } from "../../../packages/core/src/crypto";
 import { signMeet, newRoomId } from "../../../packages/core/src/meettoken";
-import { decideAccess, accessFacts, accessOf, defaultAccess, isAccess, hostOf, mayJoin as allowed, ACCESS_LABEL, type Decision, type MeetAccess } from "../../../packages/core/src/meetaccess";
+import { decideAccess, accessFacts, accessOf, defaultAccess, isAccess, hostOf, isParty, mayJoin as allowed, ACCESS_LABEL, type Decision, type MeetAccess } from "../../../packages/core/src/meetaccess";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
 import { auditFull } from "../../../packages/core/src/shield";
 import { needMember, employeeOnly, issueInvite, resetClient, now, type Member } from "./auth";
@@ -540,7 +540,8 @@ ws.post("/meetings", async (c) => {
 ws.get("/meetings/:id", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
-  if (!mt || !(await mayOpen(c, mt))) throw err("Meeting not found.", 404);
+  const d = mt ? await opening(c, mt) : null;
+  if (!d) throw err("Meeting not found.", 404);
   const minutes = await c.env.DB.prepare("SELECT summary, created_at FROM minutes WHERE meeting_id = ?").bind(mt.id).first();
   const host = mt.host_email === m.email;
   const access = accessOf(mt.access);
@@ -550,7 +551,8 @@ ws.get("/meetings/:id", async (c) => {
     const until = Math.max(Date.now(), mt.starts_at ? Date.parse(mt.starts_at) : 0) + 14 * 86_400_000;
     guestLink = `${MEET}/${mt.id}?t=${await signMeet(c.env.MEET_SIGNING_KEY, { r: mt.id, role: "guest", x: until })}`;
   }
-  return c.json({ meeting: { ...mt, access, invitees: JSON.parse(mt.invitees || "[]") }, host, minutes, guestLink, accessLabel: ACCESS_LABEL[access], url: `${MEET}/${mt.id}` });
+  // Who else was invited is for the host and the people invited, not for someone an open or organisation meeting merely lets in.
+  return c.json({ meeting: { ...mt, access, invitees: isParty(d) ? JSON.parse(mt.invitees || "[]") : [] }, host, minutes, guestLink, accessLabel: ACCESS_LABEL[access], url: `${MEET}/${mt.id}` });
 });
 // The host changes who is invited by email. Allowed before and during the meeting, so "ask the host to
 // invite you" is something the host can act on. Removing someone also stops a personal link sent to them.
@@ -639,14 +641,16 @@ async function mayJoin(env: Env, m: Member, mt: any): Promise<boolean> {
   if (!mt || mt.status === "cancelled") return false;
   return allowed(await standing(env, m, mt));
 }
-/** The same test for a request in hand. For a Highly confidential meeting every answer, yes or no, is kept with its reason. */
-export async function mayOpen(c: any, mt: any): Promise<boolean> {
+/** The same test for a request in hand: the decision when they may, null when they may not. For a Highly
+ *  confidential meeting every answer, yes or no, is kept with its reason. */
+async function opening(c: any, mt: any): Promise<Decision | null> {
   const m = me(c);
-  if (!mt || mt.status === "cancelled") return false;
+  if (!mt || mt.status === "cancelled") return null;
   const d = await standing(c.env, m, mt);
   if (d.access === "confidential") await auditFull(c as any, c.env.DB, m.id, "meet.access", { room: mt.id, access: d.access, outcome: d.outcome, reason: d.reason, via: d.via, who: m.email, at: String(c.req.path).replace(mt.id, ":room").slice(0, 60) });
-  return allowed(d);
+  return allowed(d) ? d : null;
 }
+export const mayOpen = async (c: any, mt: any) => !!(await opening(c, mt));
 /** Of these meeting rows, the ones this person could join. One pass, with the shared rule deciding each. */
 async function joinable(env: Env, m: Member, rows: any[]): Promise<Set<string>> {
   const out = new Set<string>();
