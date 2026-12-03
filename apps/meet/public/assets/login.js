@@ -18,14 +18,33 @@ const m = location.pathname.match(/^\/join\/([A-Za-z0-9_-]{20,})$/);
 let invite = m ? m[1] : null;
 if (m) { try { sessionStorage.setItem("km:inv", invite); } catch {} history.replaceState(null, "", "/join"); }
 else if (location.pathname === "/join") { try { invite = sessionStorage.getItem("km:inv"); } catch {} }
-invite ? startInvite(invite) : signIn();
+// The link emailed to a browser held up by wrong codes: /recover/<token>. Same care with the token.
+const rc = location.pathname.match(/^\/recover\/([A-Za-z0-9_-]{20,})$/);
+if (rc) history.replaceState(null, "", "/login");
+invite ? startInvite(invite) : signIn(rc ? rc[1] : "");
 
 // ------------------------------------------------------------------ sign in
-function signIn() {
+function signIn(link = "") {
   const q = new URLSearchParams(location.search);
   const next = q.get("next") && /^\/[a-z0-9#/_-]*$/i.test(q.get("next")) && !q.get("next").startsWith("//") ? q.get("next") : ""; // a path on this site only
-  let tab = (() => { try { return localStorage.getItem("km:who") || "team"; } catch { return "team"; } })();
-  const draw = (error = ERRORS[q.get("e")] || "") => {
+  let tab = link ? "client" : (() => { try { return localStorage.getItem("km:who") || "team"; } catch { return "team"; } })();
+  let typed = (() => { try { return localStorage.getItem("km:email") || ""; } catch { return ""; } })(); // the email survives a redraw
+  let timer = 0;
+  // The server takes no code until a wait is over, so the button counts it down instead of inviting a try.
+  const hold = (seconds) => {
+    clearInterval(timer);
+    const until = Date.now() + seconds * 1000;
+    const tick = () => {
+      const b = $("#go"), s = Math.ceil((until - Date.now()) / 1000);
+      if (!b) return clearInterval(timer);
+      if (s <= 0) { clearInterval(timer); b.disabled = false; b.textContent = "Sign in"; return; }
+      b.disabled = true; b.textContent = `Wait ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    };
+    tick(); timer = setInterval(tick, 500);
+  };
+  // more.ok: good news to show; more.recover: offer the emailed link; more.wait: seconds before the next try.
+  const draw = (error = ERRORS[q.get("e")] || "", more = {}) => {
+    clearInterval(timer);
     card.innerHTML = `
       <h2>Sign in to Meet by Kayak</h2>
       <div class="au-tabs" role="tablist" aria-label="Who are you?">
@@ -33,6 +52,7 @@ function signIn() {
         <button role="tab" data-t="client" aria-selected="${tab === "client"}">Client</button>
       </div>
       ${error ? `<div class="au-err" role="alert">${esc(error)}</div>` : ""}
+      ${more.ok ? `<div class="au-ok" role="status">${esc(more.ok)}</div>` : ""}
       ${tab === "team" ? `
         <p>Use your Kayak Internal account. Your password and two-factor check happen there, then you come straight back.</p>
         <a class="au-sso" href="/auth/sso/start${next ? `?next=${encodeURIComponent(next)}` : ""}"><img src="/_shared/logos/KSA_Identifier_Reversed.svg" alt="">Continue with Kayak Internal</a>
@@ -40,20 +60,34 @@ function signIn() {
       : `
         <p>Enter your email and the 6-digit code from the authenticator app you set up when you accepted your invitation.</p>
         <form id="f" class="au-card" style="gap:14px" novalidate>
-          <div class="au-field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required value="${esc((() => { try { return localStorage.getItem("km:email") || ""; } catch { return ""; } })())}"></div>
+          <div class="au-field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required value="${esc(typed)}"></div>
           <div class="au-field"><label for="cd">Authenticator code</label><input id="cd" class="au-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="••••••"></div>
           <button class="mk-btn t au-full" id="go">Sign in</button>
         </form>
+        ${more.recover ? `<p>Is this a browser you haven't signed in from before? We can email you a link that lets this browser carry on. You still need your authenticator code.</p>
+        <button type="button" class="mk-btn o au-full" id="rc">Email me a link for this browser</button>` : ""}
         <p class="au-note">New here? Your Kayak contact sends you an invitation. Lost your phone or authenticator? Ask your Kayak contact to reset your access; they'll send you a fresh link.</p>`}`;
     card.querySelectorAll("[data-t]").forEach((b) => (b.onclick = () => { tab = b.dataset.t; try { localStorage.setItem("km:who", tab); } catch {} draw(""); }));
     const f = $("#f");
     if (f) {
       ($("#em").value ? $("#cd") : $("#em")).focus();
       $("#cd").oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); if (e.target.value.length === 6 && $("#em").value) f.requestSubmit(); };
+      $("#em").oninput = (e) => { typed = e.target.value.trim(); };
+      if (more.wait) hold(more.wait);
+      if ($("#rc")) $("#rc").onclick = async () => {
+        if (!typed) return draw("Enter your email address first.", more);
+        $("#rc").disabled = true; $("#rc").textContent = "Sending…";
+        try {
+          const r = await api("/api/auth/recover", { email: typed });
+          try { localStorage.setItem("km:email", typed); } catch {} // so the form is filled in when the link opens
+          draw("", { ok: r.message });
+        } catch (err) { draw(err.message); }
+      };
       f.onsubmit = async (e) => {
         e.preventDefault();
+        if ($("#go").disabled) return; // waiting, or already sending
         const email = $("#em").value.trim(), code = $("#cd").value.trim();
-        if (!email || code.length !== 6) return draw("Enter your email and the 6-digit code.");
+        if (!email || code.length !== 6) return draw("Enter your email and the 6-digit code.", more);
         $("#go").disabled = true; $("#go").textContent = "Signing in…";
         try {
           const r = await api("/api/auth/login", { email, code });
@@ -61,12 +95,17 @@ function signIn() {
           location.href = next || r.next;
         } catch (err) {
           if (err.sso) { tab = "team"; return draw(err.message); }
-          draw(err.message);
+          draw(err.message, { recover: !!err.recover, wait: err.wait || 0 });
         }
       };
     }
   };
-  draw();
+  if (!link) return draw();
+  // Arrived by the emailed link: it signs nobody in, it lets this browser try the authenticator code again.
+  draw("", { ok: "Checking your link…" });
+  api("/api/auth/recover/use", { token: link })
+    .then((r) => draw("", { ok: `This browser can carry on. Enter the newest code from your authenticator app. You have ${r.tries} tries in the next ${r.minutes} minutes.` }))
+    .catch((err) => draw(err.message, { recover: true }));
 }
 
 // ------------------------------------------------------------------ accept an invitation (clients)
@@ -121,6 +160,10 @@ function step2(token, info, name, error = "") {
       const r = await api("/api/auth/invite/accept", { token, code: $("#cd").value, name, accept: true });
       try { localStorage.setItem("km:email", info.email); localStorage.setItem("km:who", "client"); } catch {}
       location.href = r.next;
-    } catch (err) { step2(token, info, name, err.message); }
+    } catch (err) {
+      // After too many wrong codes the set-up is cancelled; the invitation still works, so show the new QR code.
+      if (err.restart) { try { info = await api("/api/auth/invite/check", { token }); } catch {} }
+      step2(token, info, name, err.message);
+    }
   };
 }

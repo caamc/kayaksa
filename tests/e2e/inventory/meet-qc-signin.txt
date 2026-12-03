@@ -1,0 +1,78 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+Kayak is alerted and the audit log says so
+Kayak is alerted once, as a high-severity security event
+a code that was already used is refused, from a known browser too
+a device token past its expiry counts for nothing; one that has not expired signs the client in while new browsers are held
+a known browser's own wrong codes: five at once, then it waits like any other, and the right code is refused during the wait
+a link opened in a different browser is refused, also when that browser has asked for a link of its own, and nothing is gained by trying [SIMULATED: mail provider stand-in]
+a link somebody else asked for does not work in the client's browser, and opening it gives the attacker's browser nothing [SIMULATED: mail provider stand-in]
+a sixth try straight away is refused with #, a Retry-After header and the wait in words
+a used link is no good to any other browser, and using it signed nobody in [SIMULATED: mail provider stand-in]
+after # minutes the link is refused [SIMULATED: mail provider stand-in]
+after five wrong codes from five addresses, a sixth address in a browser not yet used must wait all the same
+after signing in the browser holds a device token: HttpOnly, SameSite=Strict, for # days
+after ten wrong codes a new browser is held, and is offered the emailed link
+after ten wrong codes that set-up is cancelled: its secret is thrown away, and the audit log says so
+an email with no account gets the same answers at the same counts, and no email is sent [SIMULATED: mail provider stand-in]
+an email with no account gets the same status, words, flags and Retry-After at every one of the # steps
+and Retry-After says so each time
+and stores only its hash, never the token
+and the alert goes out by email to Kayak's directors, without any code in it [SIMULATED: mail provider stand-in]
+and the attacker is still held: ten wrong codes reached the check, no more
+asking for the emailed link gets the same answer and the same cookie whether or not the account exists
+asking says a link is on its way, without saying whether the account exists
+at set-up too: five wrong codes at once, then a wait, during which the right code is refused unchecked
+closing the account removes its device tokens and every sign-in count kept under its email
+each further wrong code makes the wait longer: #, #, #, then # minutes
+each request for a link, the refusal and the use are in the audit log [SIMULATED: mail provider stand-in]
+every control on it has a name and it fits the window
+every refusal says the same thing, and what to do next [SIMULATED: mail provider stand-in]
+from then on nothing from a new browser reaches the code check, not even the right code: ten in the day, as before
+from then on that browser counts as a new one, in the count all new browsers share
+in the browser that asked it works once; used a second time it is refused [SIMULATED: mail provider stand-in]
+it offers “Email me a link for this browser”, and keeps the email that was typed
+its waits grow the same way (#, #, #, # seconds), and after ten wrong codes in a row its device token is dropped, on the server and in the browser
+links are stored as hashes only, and appear in no log [SIMULATED: mail provider stand-in]
+no code that was typed appears in the audit log or the security events
+no script errors on the pages used
+nobody is locked out of set-up: the invitation link starts a fresh one, which completes with the right code
+none of this touches the client's own browser, which signs in
+one account is emailed five links a day, whoever asks and from wherever (# emails after # requests) [SIMULATED: mail provider stand-in]
+one network address gets three links a day, for any accounts
+one wrong code and then the right one signs in, with no wait and no penalty
+opened in the browser that asked, the link lets it carry on, and the token leaves the address bar (<site>/login) [SIMULATED: mail provider stand-in]
+opening the link signs nobody in: the authenticator code is still needed [SIMULATED: mail provider stand-in]
+reaching the limit is a security event, and each refused request is in the audit log
+resetting a client's authenticator removes their known browsers and starts the counts again
+scripts on the page cannot read it
+signing in gives that browser a new device token, and the old one stops working
+so housekeeping hands nobody a fresh allowance of wrong codes
+ten wrong codes reach the code check for the account in a day, however many addresses and browsers they come from
+ten wrong codes, then nine more attempts: new browsers are held, and the ten-minute limit for the email is full as well
+that browser is now a known one [SIMULATED: mail provider stand-in]
+that wait is the browser's own: another browser is not made to wait by it
+the attacker gains nothing by asking for the link: it is emailed to the client, and a made-up link is refused [SIMULATED: mail provider stand-in]
+the browser the client set up their authenticator in is a known one too
+the client still signs in from the browser they have used before
+the client's new browser is told why it is held and is offered “Email me a link for this browser”
+the email goes to the account's address and carries the link, nothing else that signs anyone in [SIMULATED: mail provider stand-in]
+the fifth says the next try must wait
+the first five wrong codes are answered at once
+the form already has the email [SIMULATED: mail provider stand-in]
+the link gives that browser five tries at the code; after five wrong ones it is a new browser again, and the right code is refused [SIMULATED: mail provider stand-in]
+the link is emailed to the real account only; nothing is sent for an email with no account [SIMULATED: mail provider stand-in]
+the page gives the wait in words and counts it down on the button
+the right code is not counted as a wrong one, and does not wipe the count of wrong ones
+the right code sent during the wait is refused without being checked
+the server keeps it tied to the client, with created, last used and expiry
+the server saw each of them come from a different address (# addresses) [the local worker takes CF-Connecting-IP as sent]
+the start of the waits and the start of the restriction are in the audit log, once each
+the token left in the closed account's browser opens nothing
+the tries a link gives last # minutes too [SIMULATED: mail provider stand-in]
+their old browser then gets the answer anybody gets
+today's counts and live device tokens stay
+turning a client's access off removes their known browsers and any emailed link
+twelve wrong codes sent at the same moment get no more tries than the five that cost nothing: # were checked and counted, # refused
+with the code from their authenticator the client is in, from a new browser, # seconds after opening it: no wait is imposed on the way [SIMULATED: mail provider stand-in]
+yesterday's counts, expired device tokens and old links are removed
+“Download my data” lists the browsers the client has signed in from, by date only: no token and no hash

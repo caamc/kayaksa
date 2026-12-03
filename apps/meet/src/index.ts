@@ -576,6 +576,7 @@ app.get("/", (c) => page(c, "/index.html"));
 app.get("/login", async (c) => ((await currentMember(c)) ? c.redirect("/app", 302) : page(c, "/login.html")));
 app.get("/join/:token", (c) => page(c, "/login.html"));
 app.get("/join", (c) => page(c, "/login.html"));
+app.get("/recover/:token", (c) => page(c, "/login.html")); // the emailed link for a browser held up by wrong codes
 app.get("/app", async (c) => ((await currentMember(c)) ? page(c, "/app.html") : c.redirect("/login", 302)));
 app.get("/studio", async (c) => ((await currentMember(c)) ? page(c, "/studio.html") : c.redirect("/login", 302)));
 app.get("/cast", (c) => page(c, "/cast.html"));
