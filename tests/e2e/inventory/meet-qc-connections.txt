@@ -1,0 +1,77 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+"Connection lost" is gone, and nobody is shown twice
+a made-up ticket for someone who is in the meeting lets nobody in, and does not push them out
+a ticket without a valid invitation is refused outright: the invitation is checked again on every return
+after stopping, nothing more is tried
+all three see and hear each other again
+an admitted guest whose connection dropped comes straight back with their ticket, and is given a new one
+and the host is told the person waiting was removed earlier
+both browsers stop trying, # s after the connection got stuck
+2x both have each other's picture and sound again
+both have picture and sound
+2x both have picture and sound again
+both people then have picture and sound
+both sides have picture and sound again
+coming back online is said too
+coming back with the removed guest's old return ticket leads to the waiting room, not the meeting
+each browser built exactly one new connection
+each is told their video to the other is paused, and that it comes back by itself
+each is told who they could not be reconnected to, and what to do
+each of the two built one new connection, to each other only
+everyone appears once on every screen, and is heard once
+four repairs were tried between them, in order: a restart, then three new connections
+going offline is said in plain words, with what to check
+it took one repair, a restart, started by one of the two
+it took one repair: a new connection for that one person
+no camera video is sent either way
+no repair was tried for them after they were removed
+no script errors
+3x nobody is shown or heard twice
+2x nobody, and no screen, is shown twice
+once traffic can pass, the connection is repaired with no one touching anything, # s after joining
+one browser built its last two connections with relay only, using the relay the server named
+one of them chooses Try again: a new connection is made at once and connects # s later
+one person presents with a hand up; the other sees the screen, the camera and the hand
+sound flows both ways
+that new connection is an ordinary one (the relay is not kept for good), and both have picture and sound
+the "Audio only" mark is gone, and nobody is shown twice
+the connection between the host and a colleague breaks and is repaired
+the connection between two of them breaks and is back # s later
+the connection is back # s after it broke
+the fourth repair connects
+the guest appears once: the old place was given up when the new one was taken
+the guest is in the meeting, not back in the waiting room
+the guest is still in the waiting room
+the guest's browser notices its silent connection, reconnects and is seen again # s later
+the guest's browser was never welcomed, sent no connection details, and built no connection
+the host admits the guest in the usual way, and only then are they in
+the host is alone in the meeting, with nobody waiting
+the host still has one person waiting, and two people in the meeting
+the host was not asked to admit them a second time
+the host's connection to the guest is stuck, and the guest's picture says "Reconnecting…"
+the network changes (an "online" event): it tries again at once and connects # s later
+the offline message is taken down
+the other browser built its last two connections with relay only, using the relay the server named
+the other person's picture is marked "Audio only"
+the other person's picture says "Connection lost", with a Try again button
+the person's own camera and microphone are as they left them: on
+2x the presenter is still presenting, and their own screen shows it
+the presenter's side breaks: the connection is back # s later
+2x the raised hand is still up, on both screens
+the removed guest still sees that they were removed
+the repair starts at once on coming back: connected # s later
+the same ticket a second time leads to the waiting room: it is good for one return
+the server offered no relay, and none was asked for
+2x the shared screen is still there for the other person, and moving
+the third and fourth repairs ask for the relay only
+the third person's browser was told nothing about the repair, and saw nobody leave or join
+the third person's two connections were not rebuilt and never left "connected"
+the viewer's side breaks: the connection is back # s later
+their browser opened no new connection to the meeting, and neither browser built a new media connection
+three people all see and hear each other
+three repairs have been tried and failed
+two people are connected, then one side's connection is closed underneath the page
+video comes back by itself once the connection has been steady
+while offline nothing is tried from that browser, and the message stays up
+with candidates held back in both directions the two browsers stay in "new" (new, new) with no sound: stuck
+with nothing getting through, and no relay really there, the repairs stop as before

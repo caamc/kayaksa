@@ -1,58 +1,191 @@
-# Builds Meet by Kayak for Windows and macOS and publishes the installers and update files to
-# meet.kayaksa.com/download (Kayak's own R2 storage), plus a draft GitHub release.
+# Builds, signs and (as a separate, later step) publishes Meet by Kayak for Windows and macOS.
 #
-# Run it from Actions → "Desktop app" → Run workflow, or push a tag like desktop-v1.0.1.
+# THE OWNER'S STANDING RULE: nothing is ever built for release or published automatically on an ordinary
+# push or pull request. This workflow starts in two ways only:
+#   1. by hand: Actions → "Desktop app" → Run workflow;
+#   2. by pushing a tag named desktop-vX.Y.Z (the tag must sit on main and match desktop/package.json).
+# Do not add any other trigger.
 #
-# Code signing (strongly recommended before giving the app to clients):
-#   macOS  — MAC_CERT_P12_BASE64, MAC_CERT_PASSWORD (Developer ID Application certificate),
-#            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID (for notarisation).
-#   Windows — a certificate whose key is in Azure Key Vault (the usual route since 2023, when keys moved
-#            to hardware): AZURE_KEY_VAULT_URI, AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_CLIENT_SECRET,
-#            AZURE_CERT_NAME. Older exportable certificates: WIN_CERT_PFX_BASE64, WIN_CERT_PASSWORD.
-#   Step-by-step: docs/meet-calendar-and-signing.md
-# Without them the workflow still builds, unsigned: Windows shows a SmartScreen warning, macOS asks
-# people to right-click → Open, and macOS automatic updates do not work until the app is signed.
+# It never publishes on its own. A run BUILDS: it checks the app, runs it for real on each system, builds
+# and signs the installers, verifies the signatures with the system's own tools, and keeps the installers,
+# their SHA-256 hashes and a bill of materials (SBOM) as artifacts and as a draft GitHub release. The
+# installers are then tested on real computers (desktop/RELEASE.md). Only after that does the owner start
+# a second run, by hand, with "what to do" set to "publish" and the number of the tested build: it takes
+# those exact files, checks their hashes, and puts them on meet.kayaksa.com/download. So what people
+# receive is byte for byte what was tested.
+#
+# Staged rollout and rollback are part of publishing: see the "rollout" input below and desktop/RELEASE.md.
+#
+# Secrets. Signing secrets are given only to the one step that signs, and the Cloudflare token only to
+# the one step that uploads. For real protection, keep them as ENVIRONMENT secrets (Settings →
+# Environments), not repository secrets, with the owner as required reviewer and "Deployment branches
+# and tags" limited to main and desktop-v*:
+#   environment "desktop-signing"
+#     macOS    MAC_CERT_P12_BASE64, MAC_CERT_PASSWORD (Developer ID Application certificate),
+#              APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID (notarisation)
+#     Windows  AZURE_KEY_VAULT_URI, AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_CLIENT_SECRET, AZURE_CERT_NAME
+#              (the certificate's key stays in Azure Key Vault and never reaches this machine).
+#              Older exportable certificates only: WIN_CERT_PFX_BASE64, WIN_CERT_PASSWORD.
+#   environment "desktop-release"
+#     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+#   Step by step: docs/meet-calendar-and-signing.md
+# An unsigned build is possible only as a test build ("unsigned test build" ticked); it is marked as such
+# and the publish step refuses it.
 name: Desktop app
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Version number (for example 1.0.1). Leave blank to use desktop/package.json."
-        required: false
+      action:
+        description: "What to do"
+        type: choice
+        options: ["build (nothing is published)", "publish a tested build"]
+        default: "build (nothing is published)"
       channel:
-        description: "Update channel"
+        description: "Build: which kind (beta adds -beta.N to the version)"
         type: choice
         options: [latest, beta]
         default: latest
+      unsigned_test_build:
+        description: "Build: allow an UNSIGNED test build (can never be published)"
+        type: boolean
+        default: false
+      run_id:
+        description: "Publish: the run ID of the tested build (the number in that run's address)"
+        required: false
+      audience:
+        description: "Publish: who gets it"
+        type: choice
+        options: ["testers (beta channel only)", "everyone (staged by the rollout percentage)"]
+        default: "testers (beta channel only)"
+      rollout:
+        description: "Publish to everyone: percentage of installed apps offered the update (0 stops it, 100 is all)"
+        default: "10"
   push:
     tags: ["desktop-v*"]
 
-permissions: { contents: write }
+# Least privilege: every job can read the code and nothing else, unless it says why it needs more.
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-app
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  # Windows signing tool. Fixed version, installed in the signing step only.
+  AZURE_SIGN_TOOL_VERSION: "8.0.0"
 
 jobs:
-  build:
+  # ------------------------------------------------------------------ what was asked, and from where
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Decide what this run does
+        id: plan
+        env:
+          ACTION: ${{ inputs.action }}
+          CHANNEL: ${{ inputs.channel }}
+          RUN_ID: ${{ inputs.run_id }}
+          ROLLOUT: ${{ inputs.rollout }}
+        run: |
+          set -euo pipefail
+          # Release builds come from main, or from a desktop-v tag that sits on main. Nothing else.
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/tags/desktop-v*) ;;
+            *) echo "::error::Run this from main or from a desktop-v tag, not from $GITHUB_REF."; exit 1 ;;
+          esac
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::This commit is not on main. Merge it first (through a reviewed pull request), then build."; exit 1
+          fi
+          V=$(node -p 'require("./desktop/package.json").version')
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::desktop/package.json has an unexpected version: $V"; exit 1; fi
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* && "${GITHUB_REF_NAME#desktop-v}" != "$V" ]]; then
+            echo "::error::The tag says ${GITHUB_REF_NAME#desktop-v} but desktop/package.json says $V. They must match."; exit 1
+          fi
+          MODE=build
+          if [[ "${ACTION:-}" == publish* ]]; then
+            MODE=publish
+            [[ "${RUN_ID:-}" =~ ^[0-9]{1,20}$ ]] || { echo "::error::To publish, give the run ID of the tested build (digits only)."; exit 1; }
+            [[ "${ROLLOUT:-}" =~ ^(100|[0-9]{1,2})$ ]] || { echo "::error::Rollout must be a whole number from 0 to 100."; exit 1; }
+          elif [[ "${CHANNEL:-latest}" == beta ]]; then
+            V="$V-beta.$GITHUB_RUN_NUMBER"
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "### Desktop app: $MODE, version $V, commit ${GITHUB_SHA:0:7}" >> "$GITHUB_STEP_SUMMARY"
+
+  # ------------------------------------------------------------------ check and run the app (no secrets)
+  check:
+    name: Check and run on ${{ matrix.os }}
+    needs: plan
+    if: needs.plan.outputs.mode == 'build'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 30
     defaults: { run: { working-directory: desktop, shell: bash } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - name: Set version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Exactly the versions in package-lock.json, and no install scripts from any package.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Syntax and rule checks
+        run: npm run check
+      - name: No known high-severity fault in anything that ships inside the app
+        run: npm audit --omit=dev --audit-level=high
+      - name: Run the app and test its security model (unsigned development run)
+        run: npm run test:runtime
+
+  # ------------------------------------------------------------------ build and sign
+  build:
+    name: Build and sign on ${{ matrix.os }}
+    needs: [plan, check]
+    if: needs.plan.outputs.mode == 'build'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    environment: desktop-signing
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      ALLOW_UNSIGNED: ${{ inputs.unsigned_test_build == true && 'yes' || 'no' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Set the version
         run: |
-          V="${{ inputs.version }}"
-          if [ -z "$V" ] && [[ "$GITHUB_REF_NAME" == desktop-v* ]]; then V="${GITHUB_REF_NAME#desktop-v}"; fi
-          if [ -n "$V" ]; then npm version "$V" --no-git-tag-version --allow-same-version; fi
-          if [ "${{ inputs.channel }}" = "beta" ]; then node -e 'const f="package.json",p=require("./"+f);if(!/-beta/.test(p.version))p.version+="-beta.1";require("fs").writeFileSync(f,JSON.stringify(p,null,2))'; fi
+          npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
           node -p '"Building Meet by Kayak " + require("./package.json").version'
-      - run: npm install --no-audit --no-fund
-      - run: npm run check
-      - name: Build for macOS
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # The only step on macOS that is given the Apple certificate and the notarisation password.
+      - name: Build, sign and notarise for macOS
         if: runner.os == 'macOS'
         env:
           CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
@@ -61,28 +194,95 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -z "$CSC_LINK" ]; then unset CSC_LINK CSC_KEY_PASSWORD; export CSC_IDENTITY_AUTO_DISCOVERY=false; echo "::warning::Building an UNSIGNED macOS app (no MAC_CERT_P12_BASE64 secret)."; fi
-          N=false; if [ -n "$APPLE_ID" ] && [ -n "$CSC_LINK" ]; then N=true; fi
-          npx electron-builder --mac --publish never -c.mac.notarize=$N
-      - name: Build for Windows
+          set -euo pipefail
+          if [ -z "${CSC_LINK:-}" ] || [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
+            [ "$ALLOW_UNSIGNED" = yes ] || { echo "::error::The macOS signing and notarisation secrets are not all set. Add them, or tick 'unsigned test build'."; exit 1; }
+            unset CSC_LINK CSC_KEY_PASSWORD; export CSC_IDENTITY_AUTO_DISCOVERY=false
+            echo "::warning::Building an UNSIGNED macOS test build. It cannot be published."
+            npx --no-install electron-builder --mac --publish never -c.mac.notarize=false
+          else
+            npx --no-install electron-builder --mac --publish never -c.mac.notarize=true
+          fi
+
+      # The only step on Windows that is given the signing credentials.
+      - name: Build and sign for Windows
         if: runner.os == 'Windows'
         env:
-          CSC_LINK: ${{ secrets.WIN_CERT_PFX_BASE64 }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
           AZURE_KEY_VAULT_URI: ${{ secrets.AZURE_KEY_VAULT_URI }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZURE_CERT_NAME: ${{ secrets.AZURE_CERT_NAME }}
         run: |
-          if [ -n "$AZURE_KEY_VAULT_URI" ]; then
-            dotnet tool install --global AzureSignTool >/dev/null && echo "Signing with the certificate in Azure Key Vault."
-            npx electron-builder --win --publish never -c.win.signtoolOptions.sign=build/sign-win.js
+          set -euo pipefail
+          if [ -n "${AZURE_KEY_VAULT_URI:-}" ] && [ -n "${AZURE_CLIENT_ID:-}" ] && [ -n "${AZURE_TENANT_ID:-}" ] && [ -n "${AZURE_CLIENT_SECRET:-}" ] && [ -n "${AZURE_CERT_NAME:-}" ]; then
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+            dotnet tool install --global AzureSignTool --version "$AZURE_SIGN_TOOL_VERSION" >/dev/null
+            npx --no-install electron-builder --win --publish never -c.win.signtoolOptions.sign=build/sign-win.js
+          elif [ -n "${WIN_CSC_LINK:-}" ]; then
+            # An older, exportable certificate (none has been issued since June 2023).
+            npx --no-install electron-builder --win --publish never
           else
-            if [ -z "$CSC_LINK" ]; then unset CSC_LINK CSC_KEY_PASSWORD; export CSC_IDENTITY_AUTO_DISCOVERY=false; echo "::warning::Building an UNSIGNED Windows app (no code-signing secrets)."; fi
-            npx electron-builder --win --publish never
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+            [ "$ALLOW_UNSIGNED" = yes ] || { echo "::error::The Windows signing secrets are not all set. Add them, or tick 'unsigned test build'."; exit 1; }
+            echo "::warning::Building an UNSIGNED Windows test build. It cannot be published."
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            npx --no-install electron-builder --win --publish never
           fi
-      - uses: actions/upload-artifact@v4
+
+      # From here on no step has any secret.
+      - name: Verify the macOS signature and notarisation with Apple's own tools
+        if: runner.os == 'macOS'
+        run: |
+          set -uo pipefail
+          SIGNED=yes
+          for app in dist/mac-universal/*.app; do
+            codesign --verify --deep --strict --verbose=2 "$app" || SIGNED=no
+            codesign -dv --verbose=4 "$app" 2>&1 | grep -E "^(Identifier|Authority|TeamIdentifier|Timestamp|Runtime Version|flags)" || true
+            spctl --assess --type execute --verbose=4 "$app" || SIGNED=no
+            xcrun stapler validate "$app" || SIGNED=no
+          done
+          for dmg in dist/*.dmg; do
+            spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg" || echo "::notice::The disk image itself is not signed (the app inside it is what Gatekeeper checks)."
+          done
+          echo "SIGNED=$SIGNED" >> "$GITHUB_ENV"
+          if [ "$SIGNED" != yes ] && [ "$ALLOW_UNSIGNED" != yes ]; then echo "::error::The macOS app is not correctly signed and notarised."; exit 1; fi
+      - name: Verify the Windows signatures with Windows' own tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $signed = "yes"
+          # The installers, and the program itself inside each unpacked build.
+          @(Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" }) + @(Get-ChildItem dist/win*-unpacked -Filter "Meet by Kayak.exe" -File) | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            "{0}: {1}; signer: {2}; timestamp: {3}" -f $_.Name, $s.Status, $s.SignerCertificate.Subject, $s.TimeStamperCertificate.Subject
+            if ($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "Kayak Strategic Advisors" -or -not $s.TimeStamperCertificate) { $signed = "no" }
+          }
+          "SIGNED=$signed" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ($signed -ne "yes" -and $env:ALLOW_UNSIGNED -ne "yes") { Write-Output "::error::A Windows installer is not correctly signed by Kayak, or has no timestamp."; exit 1 }
+      - name: Check the fuses in the packaged app
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = macOS ]; then BIN=$(ls -d dist/mac-universal/*.app | head -1); else BIN="dist/win-unpacked/Meet by Kayak.exe"; fi
+          node test/fuses.js "$BIN"
+      - name: Record the SHA-256 hash of every installer
+        run: |
+          set -euo pipefail
+          cd dist
+          node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const files = fs.readdirSync(".").filter((f) => /\.(dmg|zip|exe|msi)$/.test(f)).sort();
+            if (!files.length) { console.error("No installers were produced."); process.exit(1); }
+            const sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+            const sums = Object.fromEntries(files.map((f) => [f, sha(f)]));
+            fs.writeFileSync(`SHA256SUMS-${process.env.RUNNER_OS}.txt`, files.map((f) => `${sums[f]}  ${f}\n`).join(""));
+            fs.writeFileSync(`build-${process.env.RUNNER_OS}.json`, JSON.stringify({ os: process.env.RUNNER_OS, version: process.env.VERSION, signed: process.env.SIGNED === "yes", commit: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID, sha256: sums }, null, 2));
+            console.log(fs.readFileSync(`SHA256SUMS-${process.env.RUNNER_OS}.txt`, "utf8"));
+          '
+          { echo "#### ${RUNNER_OS}: signed = ${SIGNED}"; echo '```'; cat "SHA256SUMS-${RUNNER_OS}.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: meet-${{ runner.os }}
           path: |
@@ -92,44 +292,155 @@ jobs:
             desktop/dist/*.msi
             desktop/dist/*.yml
             desktop/dist/*.blockmap
+            desktop/dist/SHA256SUMS-*.txt
+            desktop/dist/build-*.json
+            !desktop/dist/builder-debug.yml
           if-no-files-found: error
+          retention-days: 90
 
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
+  # ------------------------------------------------------------------ what is in it, and its fingerprints
+  evidence:
+    name: SBOM, hashes and release record
+    needs: [plan, build]
+    if: needs.plan.outputs.mode == 'build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - run: npm ci
-      - uses: actions/download-artifact@v4
-        with: { path: out }
-      - name: Upload to meet.kayaksa.com/download
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+      - name: Software bill of materials (CycloneDX) and dependency report
+        working-directory: desktop
         run: |
-          set -e
+          set -euo pipefail
+          npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
+          npm ci --ignore-scripts --no-audit --no-fund
+          mkdir -p ../out/release
+          npm sbom --sbom-format cyclonedx > "../out/release/meet-desktop-$VERSION.sbom.cdx.json"
+          npm audit --json > "../out/release/npm-audit.json" || true   # the full report, build tools included; the shipped code was gated in "check"
+      - name: Release record
+        run: |
+          set -euo pipefail
+          node desktop/build/release-record.js out "$VERSION" > out/release/release.json
+          cat out/release/SHA256SUMS.txt
+          { echo "### Meet by Kayak $VERSION: built, not published"; echo; echo "Signed: $(node -p 'const r=require("./out/release/release.json"); `Windows ${r.signed.windows}, macOS ${r.signed.mac}`')"; echo; echo '```'; cat out/release/SHA256SUMS.txt; echo '```'; echo; echo "Next: test these installers on real computers (desktop/RELEASE.md). To publish them afterwards, run this workflow again with **publish a tested build** and run ID **$GITHUB_RUN_ID**."; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: meet-release
+          path: out/release/
+          if-no-files-found: error
+          retention-days: 90
+
+  # ------------------------------------------------------------------ a draft release for the testers
+  draft:
+    name: Draft GitHub release (not public)
+    needs: [plan, evidence]
+    if: needs.plan.outputs.mode == 'build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # creating a draft release needs it; this job runs no code from the repository or from npm
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+      - name: Create or refresh the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/meet-*/*.dmg out/meet-*/*.zip out/meet-*/*.exe out/meet-*/*.msi out/meet-release/SHA256SUMS.txt out/meet-release/*.sbom.cdx.json out/meet-release/release.json)
+          NOTES="Release candidate built by run $GITHUB_RUN_ID from commit $GITHUB_SHA. NOT published to meet.kayaksa.com. Test it with desktop/RELEASE.md before publishing. SHA-256 hashes are in SHA256SUMS.txt."
+          if gh release view "desktop-v$VERSION" >/dev/null 2>&1; then
+            if [ "$(gh release view "desktop-v$VERSION" --json isDraft --jq .isDraft)" != "true" ]; then echo "::error::desktop-v$VERSION is already a published release. Raise the version in desktop/package.json."; exit 1; fi
+            gh release upload "desktop-v$VERSION" "${FILES[@]}" --clobber
+            gh release edit "desktop-v$VERSION" --notes "$NOTES"
+          else
+            gh release create "desktop-v$VERSION" "${FILES[@]}" --draft --target "$GITHUB_SHA" --title "Meet by Kayak $VERSION (candidate)" --notes "$NOTES"
+          fi
+
+  # ------------------------------------------------------------------ publish a build that has been tested
+  publish:
+    name: Publish to meet.kayaksa.com/download
+    needs: plan
+    if: needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: desktop-release
+    permissions:
+      contents: read
+      actions: read   # to fetch the installers of the tested build from its own run
+    env:
+      RUN_ID: ${{ inputs.run_id }}
+      AUDIENCE: ${{ inputs.audience }}
+      ROLLOUT: ${{ inputs.rollout }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install the upload tool (wrangler, from the repository's lockfile)
+        run: npm ci --no-audit --no-fund
+      - name: Check that the build being published is one of ours, finished and green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+          node -e '
+            const r = require("./run.json");
+            const bad = [];
+            if (r.path !== ".github/workflows/desktop.yml") bad.push(`it is a run of ${r.path}, not of the Desktop app workflow`);
+            if (r.status !== "completed" || r.conclusion !== "success") bad.push(`it did not finish successfully (${r.status}, ${r.conclusion})`);
+            if (!(r.head_branch === "main" || /^desktop-v/.test(r.head_branch || ""))) bad.push(`it was built from ${r.head_branch}, not from main or a desktop-v tag`);
+            if (bad.length) { console.error("::error::Run " + r.id + " cannot be published: " + bad.join("; ") + "."); process.exit(1); }
+            require("fs").appendFileSync(process.env.GITHUB_ENV, `BUILD_SHA=${r.head_sha}\n`);
+          '
+          git merge-base --is-ancestor "$BUILD_SHA" origin/main || { echo "::error::The build's commit is not on main."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: out
+      - name: Check signatures were verified and every hash still matches, then prepare the update files
+        run: node desktop/build/release-record.js out --publish
+      # The only step that is given the Cloudflare token.
+      - name: Upload to meet.kayaksa.com/download
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "::error::CLOUDFLARE_API_TOKEN is not set for the desktop-release environment."; exit 1; }
           # Use the account that owns kayaksa.com (as the Deploy workflow does), whatever the secret says.
           ACC=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/zones?name=kayaksa.com" | jq -r '.result[0].account.id // empty')
           if [ -n "$ACC" ]; then echo "::add-mask::$ACC"; export CLOUDFLARE_ACCOUNT_ID="$ACC"; fi
-          # The meet bucket holds recordings and installers; create it if this account doesn't have it yet.
-          npx wrangler r2 bucket list 2>/dev/null | grep -qE "^name:\s+kayaksa-meet$" || npx wrangler r2 bucket create kayaksa-meet || true
-          npx wrangler r2 bucket info kayaksa-meet || true
-          put() { npx wrangler r2 object put "kayaksa-meet/desktop/$1/$(basename "$2")" --file "$2" --remote >/dev/null && echo "  $1/$(basename "$2")"; }
-          # Installers first, update manifests (*.yml) last, so no client sees an update before its files exist.
-          for f in out/meet-macOS/*; do case "$f" in *.yml) ;; *) put mac "$f";; esac; done
-          for f in out/meet-Windows/*; do case "$f" in *.yml) ;; *) put win "$f";; esac; done
-          for f in out/meet-macOS/*.yml; do put mac "$f"; done
-          for f in out/meet-Windows/*.yml; do put win "$f"; done
-          V=$(node -p 'require("./desktop/package.json").version')
-          [ -n "${{ inputs.version }}" ] && V="${{ inputs.version }}"
-          [[ "$GITHUB_REF_NAME" == desktop-v* ]] && V="${GITHUB_REF_NAME#desktop-v}"
-          node -e 'const fs=require("fs");const n=(d,re)=>(fs.readdirSync(d).find(f=>re.test(f))||null);fs.writeFileSync("release.json",JSON.stringify({version:process.argv[1],at:new Date().toISOString(),mac:n("out/meet-macOS",/\.dmg$/),win:n("out/meet-Windows",/x64\.exe$/),winArm:n("out/meet-Windows",/arm64\.exe$/),msi:n("out/meet-Windows",/\.msi$/)}))' "$V"
-          npx wrangler r2 object put kayaksa-meet/desktop/release.json --file release.json --content-type application/json --remote >/dev/null
-          echo "### Meet by Kayak $V published to https://meet.kayaksa.com/download" >> "$GITHUB_STEP_SUMMARY"
-      - name: Draft GitHub release
-        run: |
-          V=$(node -p 'require("./release.json").version')
-          gh release create "desktop-v$V" out/meet-*/*.dmg out/meet-*/*.exe out/meet-*/*.msi --draft --title "Meet by Kayak $V" --notes "Installers for Windows and macOS. Also available at https://meet.kayaksa.com/download." || echo "Release already exists"
+          put() { npx --no-install wrangler r2 object put "kayaksa-meet/desktop/$1" --file "$2" --remote ${3:+--content-type "$3"} >/dev/null && echo "  $1"; }
+          STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+          # Keep what is being replaced, so the previous state can be put back by hand if ever needed.
+          for f in release.json mac/latest-mac.yml win/latest.yml mac/beta-mac.yml win/beta.yml; do
+            if npx --no-install wrangler r2 object get "kayaksa-meet/desktop/$f" --file "prev-$(basename "$f")" --remote >/dev/null 2>&1; then put "history/$STAMP/$f" "prev-$(basename "$f")"; fi
+          done
+          # Installers and block maps first, the update files (*.yml) after them, release.json last:
+          # no app is told about an update before its files exist.
+          while IFS=$'\t' read -r key file; do put "$key" "$file"; done < out/publish/files.tsv
+          while IFS=$'\t' read -r key file; do put "$key" "$file" "text/yaml"; done < out/publish/feeds.tsv
+          put "sbom/$(basename out/meet-release/*.sbom.cdx.json)" out/meet-release/*.sbom.cdx.json "application/json"
+          if [ -f out/publish/release.json ]; then put "release.json" out/publish/release.json "application/json"; fi
+          cat out/publish/summary.md >> "$GITHUB_STEP_SUMMARY"

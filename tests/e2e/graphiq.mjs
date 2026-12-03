@@ -42,6 +42,43 @@ const ctxFor = async (opts = {}) => {
 const watch = (p, who) => { p.on("pageerror", (e) => errors.push(`${who} pageerror: ${e.message}`)); p.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|401|403|409/.test(m.text())) errors.push(`${who} console: ${m.text()}`); }); };
 const call = (page, path, method = "GET", body) => page.evaluate(async ([path, method, body]) => { const r = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: await r.json().catch(() => null) }; }, [path, method, body]);
 
+console.log("Front page");
+// The public page about GraphIQ: no account needed, no script, and it says GraphIQ is coming soon.
+{
+  const L = await ctxFor(); const lp = await L.newPage(); watch(lp, "front page");
+  const missing = []; lp.on("response", (r) => { if (r.status() >= 400) missing.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+  const res = await lp.goto(BASE + "/");
+  ok(res.status() === 200 && new URL(lp.url()).pathname === "/" && /Kayak GraphIQ/.test(await lp.title()), "the front page opens for someone who is not signed in");
+  const f = await lp.evaluate(() => ({ h1: [...document.querySelectorAll("h1")].map((h) => h.textContent), lang: document.documentElement.lang, soon: [...document.querySelectorAll("[data-soon]")].length, tag: document.querySelector(".hero .soon-tag")?.textContent || "",
+    noAlt: [...document.images].filter((i) => !i.alt).length, broken: [...document.images].filter((i) => !i.naturalWidth).length, forms: document.querySelectorAll("form, input, script").length,
+    acts: [...document.querySelectorAll("a")].map((a) => a.textContent.trim()).join(" | "), anchors: [...document.querySelectorAll('a[href^="#"]')].filter((a) => !document.getElementById(a.getAttribute("href").slice(1))).length }));
+  ok(f.h1.length === 1 && f.h1[0] === "Call records, made clear." && /^en/.test(f.lang), `the front page has one main heading and a language (h1=${f.h1.length})`);
+  ok(f.tag === "Coming Soon" && f.soon === 4 && /coming soon/i.test(await lp.textContent(".hero-soon")), "the front page says GraphIQ is coming soon");
+  ok(f.forms === 0 && !/sign up|register|buy|free trial|get started/i.test(f.acts), "the front page has no sign-up form and no invitation to buy");
+  ok(f.noAlt === 0 && f.broken === 0 && f.anchors === 0 && missing.length === 0, `every picture has alt text and loads, every in-page link has a target, and no file is missing${missing.length ? " (" + missing.join(", ") + ")" : ""}`);
+  const fonts = await lp.evaluate(async () => { await document.fonts.ready; return document.fonts.check('800 20px "Archivo"'); });
+  ok(fonts, "the front page uses Kayak's own typeface");
+  await lp.screenshot({ path: `${SHOTS}/00-front-page.png`, fullPage: true });
+  // keyboard: the first Tab reaches the skip link, and the questions open with the keyboard
+  await lp.keyboard.press("Tab");
+  ok((await lp.evaluate(() => document.activeElement?.className)) === "skip", "the keyboard reaches a skip link first");
+  await lp.focus("#help summary"); await lp.keyboard.press("Enter");
+  ok(await lp.$eval("#help details", (d) => d.open), "a question opens from the keyboard");
+  const links = await lp.$$eval('a[href="/login"]', (a) => a.map((x) => x.textContent.trim()));
+  ok(links.length === 2 && links.every((t) => t === "Sign in"), "existing users have a Sign in link in the menu and in the footer");
+  await lp.click(".nav-signin");
+  // the sign-in page's script fills in the button's address a moment after the page appears
+  await lp.waitForFunction(() => document.querySelector("#sso")?.getAttribute("href")?.includes("/sso/graphiq"), null, { timeout: 15000 }).catch(() => {});
+  ok(new URL(lp.url()).pathname === "/login" && ((await lp.getAttribute("#sso", "href")) || "").includes("/sso/graphiq"), "Sign in on the front page leads to the sign-in page");
+  ok((await lp.request.get(BASE + "/index.html", { maxRedirects: 0 })).headers().location === "/", "/index.html is sent to the front page");
+  const P = await ctxFor({ viewport: { width: 400, height: 860 }, isMobile: true, hasTouch: true }); const pp = await P.newPage(); watch(pp, "front page phone");
+  await pp.goto(BASE + "/");
+  const wide = await pp.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  ok(wide <= 1 && (await pp.isVisible(".nav-signin")) && (await pp.isVisible(".hero .soon-tag")), `the front page fits a phone 400 px wide, with Sign in and Coming Soon in view (${wide}px over)`);
+  await pp.screenshot({ path: `${SHOTS}/00-front-page-phone.png`, fullPage: true });
+  await P.close(); await L.close();
+}
+
 console.log("Sign-in");
 const A = await ctxFor(); const ap = await A.newPage(); watch(ap, "admin");
 await ap.goto(BASE + "/app");
@@ -56,6 +93,7 @@ ok(xs.status() === 403, "cross-site POST is refused");
 const t1 = ticket("Anuj Choudhary", "anuj@kayaksa.com", { ir: "superadmin" });
 await ap.goto(`${BASE}/auth/sso?t=${encodeURIComponent(t1)}`);
 await ap.waitForSelector(".rail");
+{ const home = await ap.request.get(BASE + "/", { maxRedirects: 0 }); ok(home.status() === 302 && home.headers().location === "/app", "someone signed in is sent from the front page straight to their cases"); }
 ok(ap.url().includes("/app"), "single sign-on opens GraphIQ");
 const replay = await (await fetch(`${BASE}/auth/sso?t=${encodeURIComponent(t1)}`, { redirect: "manual", headers: { "User-Agent": UA } })).headers.get("location");
 ok(/\/login\?e=sso/.test(replay || ""), "a ticket cannot be used twice");
@@ -130,6 +168,9 @@ ok(/towers stored/.test(await ap.textContent("#tout")), "the tower master is imp
 console.log("Mixed import with auto-mapping");
 await ap.goto(`${BASE}/app#/case/${caseId}/import`);
 await ap.waitForSelector("#fi", { state: "attached" });
+// The file box is on the page a moment before the import screen starts listening to it (it first starts the analysis worker).
+// Files chosen in that moment are ignored, so wait until the screen is listening before choosing them.
+await ap.waitForFunction(() => typeof document.querySelector("#fi")?.onchange === "function", null, { timeout: 60000 });
 const names = ["SYNTHETIC_airtel_style_T1.csv", "SYNTHETIC_jio_style_T2.csv", "SYNTHETIC_vi_style_T3.txt", "SYNTHETIC_bsnl_style_T4.xlsx", "SYNTHETIC_generic_T5.json", "SYNTHETIC_generic_T6.xml", "SYNTHETIC_tower_dump.html"];
 await ap.setInputFiles("#fi", names.map((n) => FX + n));
 await ap.waitForFunction((n) => document.querySelectorAll(".file-card .vsum").length === n, names.length, { timeout: 60000 });
@@ -164,6 +205,13 @@ ok((await ap.textContent("#s-devices")).includes("+91 94150 00104"), "one IMEI w
 ok(/>/.test(await ap.textContent("#s-relations")), "circular chain listed");
 ok((await ap.$$("#exs .exhibit")).length >= 25, "the exhibit library renders for the case");
 await shot(ap, "07-analytics");
+// The "Jump to" links scroll within the page. They must not change the address: the app reads the address to
+// decide which screen to show, so "#s-devices" in it would take the investigator out of the case's analysis.
+await ap.click('nav[aria-label="Jump to"] a[href="#s-devices"]');
+await ap.waitForTimeout(400);
+const jumped = await ap.evaluate(() => { const r = document.getElementById("s-devices")?.getBoundingClientRect(); return { hash: location.hash, top: r ? Math.round(r.top) : null, h: innerHeight }; });
+ok(jumped.hash === `#/case/${caseId}/analytics` && jumped.top !== null && jumped.top >= -2 && jumped.top < jumped.h, `a "Jump to" link scrolls to its section and stays on the analysis screen (address ${jumped.hash}, section ${jumped.top}px from the top)`);
+if (jumped.hash !== `#/case/${caseId}/analytics`) { await ap.goto(`${BASE}/app#/case/${caseId}/analytics`); await ap.waitForSelector("#s-location table", { timeout: 60000 }); } // so the checks below still run
 await ap.$eval("#s-exhibits", (e) => e.scrollIntoView());
 await shot(ap, "08-exhibits-light");
 // Drill-down from a chart mark to the records behind it

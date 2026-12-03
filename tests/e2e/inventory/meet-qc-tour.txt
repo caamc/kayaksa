@@ -3,6 +3,7 @@
 Meet Studio asks signed-out visitors to sign in
 Meet serves only the one browser library it uses
 an out-of-range video request is answered correctly
+and it can be hidden
 cast: security headers are sent
 dark conversation: every control has a name a screen reader can say
 dark conversation: nothing is wider than the screen
@@ -56,6 +57,11 @@ desk to-do: every control has a name a screen reader can say
 desk to-do: nothing is wider than the screen
 download: security headers are sent
 downloads only serve installer files from the mac and win folders
+in the workspace, Settings shows the same notice and neither it nor the account menu offers the desktop app
+inside desktop app #.# the workspace shows the one-line notice, with a named button to hide it
+inside the rebuilt desktop app (#.#) there is no such notice
+installers from before the rebuilt app are refused outright, whatever the switch says
+it says the same: updated for security, use the browser meanwhile, the update installs itself
 no script errors on any screen
 phone activity: every control has a name a screen reader can say
 phone activity: nothing is wider than the screen
@@ -108,5 +114,10 @@ sign-in and app pages ask search engines not to index them
 sign-in: security headers are sent
 studio: fits the screen and every control has a name
 the Meetings screen lists meetings, and not the call that was declined
+the pause notice says why, what to use meanwhile, and that the update will install itself
+the product page does not offer the desktop app while it is paused
 the product page says what the encryption is (in transit), not more
+the rebuilt app's installers and the update files are not refused
 the self-test asks signed-out visitors to sign in
+the server offers none either: no release is reported and the "latest" links lead back to the notice
+while downloads are paused the download page offers none and shows the notice

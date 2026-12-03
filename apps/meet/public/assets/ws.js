@@ -5,6 +5,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const D = window.kayakDesktop || null; // present inside the Windows / Mac app
 import { install } from "./ws-plus.js";
 import { LANGUAGES, READ_IN } from "./langs.js";
+import { desktopDownloadsOpen, olderThan, DESKTOP_SAFE_FROM, DESKTOP_OLD_APP_NOTICE } from "./desktop-release.js";
 
 const P = {
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
@@ -44,6 +45,16 @@ const post = (p, b, method = "POST") => api(p, { method, body: JSON.stringify(b 
 function toast(t, ms = 4000) {
   let box = $(".toasts"); if (!box) { box = document.createElement("div"); box.className = "toasts"; box.setAttribute("role", "status"); document.body.append(box); }
   const el = document.createElement("div"); el.className = "toast"; el.textContent = t; box.append(el); setTimeout(() => el.remove(), ms);
+}
+/** People still running a desktop app from before the rebuilt one (desktop-release.js) are told so, in one
+ *  line that stays until they close it. The app says which version it is; one too old to say is old. */
+async function oldDesktopNotice() {
+  const v = (await D.app?.info?.().catch(() => null))?.version || (navigator.userAgent.match(/KayakMeetDesktop\/(\d+\.\d+\.\d+)/) || [])[1] || "0.0.0";
+  if (!olderThan(v, DESKTOP_SAFE_FROM) || $(".deskbar")) return;
+  const el = document.createElement("div"); el.className = "deskbar"; el.setAttribute("role", "status");
+  el.innerHTML = `<span>${esc(DESKTOP_OLD_APP_NOTICE)}</span><button type="button" aria-label="Hide this notice">${ic("x")}</button>`;
+  el.querySelector("button").onclick = () => el.remove();
+  document.body.append(el);
 }
 const person = (id) => S.people.find((p) => p.id === id);
 const initials = (n) => String(n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
@@ -124,6 +135,7 @@ async function boot() {
   S.me.presence = S.people.find((p) => p.id === S.me.id)?.presence === "offline" ? "offline" : undefined;
   shell();
   route();
+  if (D) oldDesktopNotice();
   addEventListener("hashchange", route);
   poll(true);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });
@@ -941,7 +953,7 @@ function profileMenu(anchor) {
     [`${ic("cal")} Calendar sync (Outlook, Google)`, calendarDialog],
     ...(isEmp() ? [[`${ic("globe")} Cloudflare usage this month`, usageDialog]] : []),
     ...(!D && "Notification" in window && Notification.permission === "default" ? [[`${ic("bell")} Turn on notifications`, () => Notification.requestPermission()]] : []),
-    ...(!D ? [[`${ic("download")} Get the desktop app`, () => window.open("/download", "_blank", "noopener")]] : []),
+    ...(!D && desktopDownloadsOpen() ? [[`${ic("download")} Get the desktop app`, () => window.open("/download", "_blank", "noopener")]] : []),
     [`${ic("download")} Download my data`, () => (location.href = "/api/ws/me/export")],
     ...(S.me.kind === "client" ? [[`Close my account`, eraseMe]] : []),
     "-",

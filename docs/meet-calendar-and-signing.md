@@ -92,7 +92,13 @@ Calendar sync). Tokens are encrypted before they are stored; disconnecting delet
 ## 4. Signed desktop installers
 
 Unsigned, Windows shows a SmartScreen warning and macOS asks people to right-click → Open; macOS automatic
-updates only work once the app is signed. After adding the secrets, run **Actions → Desktop app → Run workflow**.
+updates only work once the app is signed. The workflow refuses to build a release without the secrets below
+(an unsigned build is possible only as a marked test build, which can never be published).
+
+Keep the secrets as **environment** secrets, not repository secrets: Settings → Environments →
+`desktop-signing`, with the owner as required reviewer and only `main` and `desktop-v*` allowed to use it.
+That way no other branch or workflow can read them. Then follow `desktop/RELEASE.md`: build, test the
+installers on real computers, and only then publish.
 
 ### macOS (Apple)
 

@@ -11,19 +11,21 @@
 //   - Someone the host admitted stays admitted through a dropped connection (a rejoin ticket, good for two
 //     minutes); someone the host removed waits in the lobby if they come back.
 //   - An anonymous question stays anonymous: nobody else's browser is told who asked or who voted.
-//   - Only lines that carry a receipt from Kayak's speech-to-text are written to the transcript.
+//   - Only lines that carry a receipt from Kayak's speech-to-text are written to the transcript, and a
+//     piece of speech is written once, however often it is handed in and whatever this object has
+//     forgotten in a restart (captions.ts).
 //   - One person cannot flood the room with chat, reactions or questions.
 //   - A recording whose host has gone is closed and kept (recordings.ts).
 import type { MeetRole } from "../../../packages/core/src/meettoken";
 import { add as addUsage, gate as usageGate, type Metric } from "./usage";
 import { salvage } from "./recordings";
-import { captionReceiptOk } from "./captions";
+import { captionReceiptOk, segmentOf, segmentId, segmentName, takeOnce, giveBack, forgetOld, TAKEN_MS } from "./captions";
 
 export interface Env { DB: D1Database; REC: R2Bucket; MEET_SIGNING_KEY?: string; MAX_PEERS?: string; CF_REALTIME_APP_ID?: string; CF_REALTIME_APP_SECRET?: string; USAGE_CYCLE_DAY?: string; REC_SALVAGE_MS?: string }
 interface SfuInfo { s: string; a?: string; v?: string; sc?: string[] }
 interface Peer { id: string; name: string; email?: string; role: MeetRole; mic: boolean; cam: boolean; screen: number; hand: boolean; joinedAt: number; lobby: boolean; br?: string | null; vc?: boolean; av?: boolean; sfu?: SfuInfo | null; u?: { t: number; turn: number; sfu: number }; rk?: string; seen?: number; note?: string; gone?: "removed" | "replaced" }
 interface Breakouts { rooms: { key: string; name: string }[]; assign: Record<string, string>; open: boolean; self: boolean; endsAt: number | null; closingAt: number | null }
-interface RoomState { title: string; kind: string; lobby: boolean; locked: boolean; captions: boolean; recording: string | null; started: string | null; sfu?: boolean; br?: Breakouts | null; recBy?: string | null; recId?: string | null; removed?: string[]; salvageAt?: number | null }
+interface RoomState { title: string; kind: string; lobby: boolean; locked: boolean; captions: boolean; recording: string | null; started: string | null; sfu?: boolean; br?: Breakouts | null; recBy?: string | null; recId?: string | null; removed?: string[]; salvageAt?: number | null; capsAt?: number | null }
 interface Question { id: string; text: string; name: string | null; by: string; at: number; votes: string[]; status: "open" | "live" | "answered" | "dismissed"; answer?: string | null }
 interface Recent { id: string; role: MeetRole; br: string | null; at: number }
 
@@ -47,7 +49,6 @@ export class Room {
   private pendAt = 0;
   private stopped = { turn: false, sfu: false };
   private rate = new Map<string, { w: number; n: Record<string, number>; told: boolean }>();
-  private seenReceipts: string[] = [];
 
   constructor(state: DurableObjectState, env: Env) {
     this.st = state;
@@ -89,10 +90,11 @@ export class Room {
     for (const x of this.peers()) if (x.p.br) this.setBr(x, null);
     await this.brTell();
   }
-  /** One alarm serves breakout timers and the closing of abandoned recordings; this sets it to whichever is next. */
+  /** One alarm serves breakout timers, the closing of abandoned recordings and the forgetting of caption
+   *  receipts that can no longer be used; this sets it to whichever is next. */
   private async arm() {
     const b = this.room?.br;
-    const next = Math.min(b?.open ? b.closingAt || Infinity : Infinity, b?.open && !b.closingAt ? b.endsAt || Infinity : Infinity, this.room?.salvageAt || Infinity);
+    const next = Math.min(b?.open ? b.closingAt || Infinity : Infinity, b?.open && !b.closingAt ? b.endsAt || Infinity : Infinity, this.room?.salvageAt || Infinity, this.room?.capsAt || Infinity);
     if (next < Infinity) await this.st.storage.setAlarm(Math.max(next, Date.now() + 200)); else await this.st.storage.deleteAlarm();
   }
   async alarm() {
@@ -107,6 +109,11 @@ export class Room {
       const active = this.room.recBy && this.peers().some((x) => x.p.id === this.room!.recBy) ? this.room.recId || null : null;
       const out = await salvage(this.env, this.meetingId, active, Math.min(this.salvageMs(), 60_000)).catch((e) => { console.error("meet.recording salvage failed", String(e?.message || e).slice(0, 200)); return { saved: 0, pending: 1 }; });
       this.room.salvageAt = out.pending ? now + Math.min(this.salvageMs(), 60_000) : null;
+      await this.save();
+    }
+    // The pieces of speech already taken are kept only while a receipt for them could still be used.
+    if (this.room?.capsAt && this.room.capsAt <= now + 500) {
+      this.room.capsAt = await forgetOld(this.st.storage, now);
       await this.save();
     }
     await this.arm();
@@ -299,13 +306,26 @@ export class Room {
         const lang = m.lang ? String(m.lang).slice(0, 8) : null;
         const conf = typeof m.conf === "number" && m.conf >= 0 && m.conf <= 1 ? Math.round(m.conf * 1000) / 1000 : null;
         // Only what Kayak's speech-to-text produced for this meeting is shown as a caption and written to the
-        // transcript: the line must carry the receipt the transcription service signed, used once.
+        // transcript: the line must carry the receipt the transcription service signed. The receipt names the
+        // piece of speech (a page loaded before pieces were named sends none, and its receipt stands for it).
         const sig = String(m.sig || "");
-        if (!sig || this.seenReceipts.includes(sig) || !(await captionReceiptOk(this.env.MEET_SIGNING_KEY, { room: this.meetingId, who: me.email || "", text, en, lang, conf, exp: Number(m.exp) }, sig))) break;
-        this.seenReceipts.push(sig); if (this.seenReceipts.length > 400) this.seenReceipts.splice(0, 200);
-        this.group(me, { t: "caption", from: me.id, name: me.name, text, en, lang, conf, at: Date.now() });
+        const seg = segmentOf(m);
+        if (!sig || seg === null || !(await captionReceiptOk(this.env.MEET_SIGNING_KEY, { room: this.meetingId, who: me.email || "", text, en, lang, conf, exp: Number(m.exp), ...seg }, sig))) break;
+        // A piece of speech is taken once: a replayed receipt, or the same piece transcribed again, stops
+        // here. What has been taken is in this object's storage, so a restart does not forget it.
+        const now = Date.now();
+        const id = await segmentId(me.email || "", seg, sig);
+        const at = await takeOnce(this.st.storage, id, seg ? seg.at : now, now);
+        if (at === null) break;
+        if (!this.room!.capsAt) { this.room!.capsAt = now + TAKEN_MS; await this.save(); await this.arm(); } // the alarm tidies up when the first of them can go
+        this.group(me, { t: "caption", from: me.id, name: me.name, text, en, lang, conf, at });
         const room = me.br ? this.room!.br?.rooms.find((r) => r.key === me.br)?.name || me.br : null;
-        await this.env.DB.prepare("INSERT INTO transcript (meeting_id, at, speaker, text, text_en, lang, conf, room) VALUES (?,?,?,?,?,?,?,?)").bind(this.meetingId, new Date().toISOString(), me.name, text, en, lang, conf, room).run();
+        // `at` is when the line was spoken, so the transcript reads in spoken order however lines arrive. The
+        // table's own rule (one line for a piece of speech in a meeting) holds even if this object's storage is lost.
+        try {
+          await this.env.DB.prepare("INSERT INTO transcript (meeting_id, at, speaker, text, text_en, lang, conf, room, seg, seq) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING")
+            .bind(this.meetingId, new Date(at).toISOString(), me.name, text, en, lang, conf, room, segmentName(id), seg ? seg.seq : null).run();
+        } catch (e) { await giveBack(this.st.storage, id); throw e; } // not written: the same piece may be handed in again
         break;
       }
       case "admit": case "deny": {
@@ -464,7 +484,7 @@ export class Room {
   private async reset() {
     this.qa = []; await this.st.storage.put("qa", []);
     this.recent = {}; await this.st.storage.put("recent", {});
-    this.rate.clear(); this.seenReceipts = [];
+    this.rate.clear(); // (the pieces of speech already taken are not cleared here: a receipt outlives the sitting it was issued in)
     if (!this.room) return;
     // A recording still open belongs to a host who never pressed Stop: close and keep it shortly. The host's
     // own page normally finishes it first, in which case there is nothing left to do.

@@ -21,7 +21,7 @@ const now = () => new Date().toISOString();
 export const CAPABILITIES = [
   ...(SITE as any).clusters.map((c: any) => ({ id: `cluster:${c.id}`, group: "Service cluster", name: c.name, line: c.line })),
   ...(SERVICES as any[]).map((s: any) => ({ id: `service:${s.slug}`, group: (SITE as any).clusters.find((c: any) => c.id === s.cluster)?.name || "Service", name: s.name, line: s.summary })),
-  ...(SITE as any).tools.filter((t: any) => t.id !== "seecounter").map((t: any) => ({ id: `tool:${t.id}`, group: "Kayak Solutions", name: t.name, line: t.line })),
+  ...(SITE as any).tools.filter((t: any) => !["seecounter", "meet", "graphiq"].includes(t.id)).map((t: any) => ({ id: `tool:${t.id}`, group: "Kayak Solutions", name: t.name, line: t.line })),
 ];
 const STEPS: Record<string, string[]> = { briefing: ["sector", "client", "news", "capability", "cases"], benchmark: ["peers", "metrics"] };
 
