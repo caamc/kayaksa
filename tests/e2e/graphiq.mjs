@@ -67,8 +67,9 @@ console.log("Front page");
   const links = await lp.$$eval('a[href="/login"]', (a) => a.map((x) => x.textContent.trim()));
   ok(links.length === 2 && links.every((t) => t === "Sign in"), "existing users have a Sign in link in the menu and in the footer");
   await lp.click(".nav-signin");
-  await lp.waitForSelector("#sso");
-  ok(new URL(lp.url()).pathname === "/login" && (await lp.getAttribute("#sso", "href")).includes("/sso/graphiq"), "Sign in on the front page leads to the sign-in page");
+  // the sign-in page's script fills in the button's address a moment after the page appears
+  await lp.waitForFunction(() => document.querySelector("#sso")?.getAttribute("href")?.includes("/sso/graphiq"), null, { timeout: 15000 }).catch(() => {});
+  ok(new URL(lp.url()).pathname === "/login" && ((await lp.getAttribute("#sso", "href")) || "").includes("/sso/graphiq"), "Sign in on the front page leads to the sign-in page");
   ok((await lp.request.get(BASE + "/index.html", { maxRedirects: 0 })).headers().location === "/", "/index.html is sent to the front page");
   const P = await ctxFor({ viewport: { width: 400, height: 860 }, isMobile: true, hasTouch: true }); const pp = await P.newPage(); watch(pp, "front page phone");
   await pp.goto(BASE + "/");
@@ -167,6 +168,9 @@ ok(/towers stored/.test(await ap.textContent("#tout")), "the tower master is imp
 console.log("Mixed import with auto-mapping");
 await ap.goto(`${BASE}/app#/case/${caseId}/import`);
 await ap.waitForSelector("#fi", { state: "attached" });
+// The file box is on the page a moment before the import screen starts listening to it (it first starts the analysis worker).
+// Files chosen in that moment are ignored, so wait until the screen is listening before choosing them.
+await ap.waitForFunction(() => typeof document.querySelector("#fi")?.onchange === "function", null, { timeout: 60000 });
 const names = ["SYNTHETIC_airtel_style_T1.csv", "SYNTHETIC_jio_style_T2.csv", "SYNTHETIC_vi_style_T3.txt", "SYNTHETIC_bsnl_style_T4.xlsx", "SYNTHETIC_generic_T5.json", "SYNTHETIC_generic_T6.xml", "SYNTHETIC_tower_dump.html"];
 await ap.setInputFiles("#fi", names.map((n) => FX + n));
 await ap.waitForFunction((n) => document.querySelectorAll(".file-card .vsum").length === n, names.length, { timeout: 60000 });
