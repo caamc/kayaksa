@@ -64,6 +64,22 @@ await page.click('[data-k="text"]');
 // SSR content for crawlers
 const raw = await (await page.request.get(BASE + "/insights/growth-and-risk")).text();
 check(raw.includes("<h1>Growth and risk are one decision</h1>") && raw.includes('"@type":"Article"'), "articles are server-rendered with structured data");
+// The December 2026 articles: crawlers get each one with its sources, and the page shows the same number of
+// sources, the date and the general-information notice.
+const DEC = { "gst-e-invoicing-reverse-charge": ["E-invoicing reaches reverse charge on 1 January", 4], "uae-e-invoicing-three-changes": ["UAE e-invoicing: three changes before go-live", 5], "csr-draft-rules-what-counts": ["CSR: what the draft rules would stop counting", 2], "exporting-services-new-paperwork": ["Exporting services: the paperwork has changed", 3] };
+for (const [id, [title, n]] of Object.entries(DEC)) {
+  const sent = await (await page.request.get(`${BASE}/insights/${id}`)).text();
+  const list = (sent.match(/<h2>Sources<\/h2><ul>(.*?)<\/ul><\/article>/s) || [])[1] || "";
+  await page.goto(`${BASE}/insights/${id}`);
+  await page.waitForSelector(".art-sources li a", { timeout: 10000 }).catch(() => {});
+  const shown = await page.$$eval(".art-sources li a", (as) => as.map((a) => a.href));
+  const note = (await page.textContent(".art-note").catch(() => "")) || "";
+  check(sent.includes(`<h1>${title}</h1>`) && (list.match(/<li><a href="https:\/\//g) || []).length === n && shown.length === n && shown.every((h) => h.startsWith("https://")) && note.includes("Published 3 December 2026") && note.includes("General information, not legal advice"), `article "${title}" renders with its ${n} sources, for crawlers and on the page`);
+}
+// The December issue is a draft: its address leads to the released issue, and the sitemap lists the new articles but not the draft.
+const draft = await page.request.get(BASE + "/confluence/2026-12", { maxRedirects: 0 });
+const map = await (await page.request.get(BASE + "/sitemap.xml")).text();
+check(draft.status() === 302 && /\/confluence\/2026-11$/.test(draft.headers().location || "") && !map.includes("/confluence/2026-12") && map.includes("/confluence/2026-11") && Object.keys(DEC).every((id) => map.includes(`/insights/${id}`)), "the draft December issue is not public, and the new articles are in the sitemap");
 const nf = await page.request.get(BASE + "/no-such-page");
 check(nf.status() === 404, "unknown pages return 404");
 const h = (await page.request.get(BASE + "/")).headers();
