@@ -1198,6 +1198,40 @@
    ]
   },
   {
+   "id": "csr-draft-rules-what-counts",
+   "section": "Regulatory Radar",
+   "cluster": "tax-legal-regulatory",
+   "mins": 4,
+   "published_at": "2026-12-03",
+   "title": "CSR: what the draft rules would stop counting",
+   "dek": "The Ministry of Corporate Affairs has published draft changes to the CSR rules and a new Schedule VII. One-off events, corpus donations and gifts of a company's own products would no longer count as CSR spending. Comments close on 11 December 2026.",
+   "body": [
+    "On 11 November 2026 the Ministry of Corporate Affairs issued a public notice with two drafts: amendments to the Companies (Corporate Social Responsibility Policy) Rules, and a replacement for Schedule VII of the Companies Act, the list of activities that qualify as CSR. They are drafts. Nothing changes until final versions are published in the Gazette, and the final text may differ. Comments go through the e-consultation module on the Ministry's website by 11 December 2026, with a brief justification for each suggestion.",
+    "## What would stop counting",
+    "The draft adds four exclusions to the definition of CSR: one-off events; financing government schemes; a contribution to the corpus fund of any entity; and contributions in kind of a company's own products or services, except immediate relief distributed in a disaster. Where free distribution is allowed, the draft values it at an arm's-length, open-market price before taxes.",
+    "## What would be added",
+    "Schedule VII would be rewritten as fourteen items. Among the additions named in the draft are mental health, telemedicine and the prevention and treatment of substance abuse; the Prime Minister Internship Scheme and career counselling; the welfare of transgender persons; and paralympic sports, talent search and coach development. A note to the draft says the entries \"must be interpreted liberally to capture the essence\" of the areas listed.",
+    "## Impact assessment and implementing agencies",
+    "Impact assessment would become voluntary. Today it is required of companies with an average CSR obligation of ₹10 crore or more over the three preceding years, for projects of ₹1 crore or more. Under the draft any company may commission one from an independent agency, whatever its obligation. The report would still go to the board and be annexed to the annual CSR report.",
+    "The larger change is for the trusts, societies and section 8 companies through which many companies spend. Eligibility would be tied to registration or approval under the Income Tax Act, 2025, and an international organisation with its global headquarters in India could qualify.",
+    "An agency could surrender its CSR registration only after certifying, with a practising chartered accountant's certificate, that the CSR money it received has been used, and after moving anything unspent to a Schedule VII fund. The government could cancel a registration, after at least thirty days' notice, on grounds that include fraud, misuse of CSR funds, insolvency and conviction for relevant offences. A cancelled agency would have thirty days from the direction to transfer unspent funds, and could not apply again for three years unless the order says otherwise. Changes to an agency's registered particulars would have to be reported within thirty days.",
+    "## What a board should do now",
+    "Read next year's CSR plan against the four exclusions. Sponsoring a single event, topping up a foundation's corpus and donating the company's own goods are common, and each would need rethinking. Ask every implementing partner whether its registration is in order and how it accounts for unspent money. If a proposal would cut across a programme that works, say so before 11 December.",
+    "Do not change this year's spending on the strength of a draft: the present rules apply until new ones are notified. The thresholds that decide whether a company must spend on CSR, and the two per cent obligation, are not part of this consultation.",
+    "We help boards and CSR committees review programmes, partners and reporting, alongside their legal advisers."
+   ],
+   "sources": [
+    [
+     "Public Notice No. 05/05/2026-CSR-MCA, 11 November 2026, with the draft rules and draft Schedule VII (Ministry of Corporate Affairs; copy hosted by A2Z Taxcorp)",
+     "https://a2ztaxcorp.net/wp-content/uploads/2026/11/MCA-CSR-Notification.pdf"
+    ],
+    [
+     "MCA draft CSR (Second Amendment) Rules, 2026 and revised Schedule VII: summary and comparison with the present rules (CorpLawUpdates)",
+     "https://www.corplawupdates.in/updates/mca-csr-rules-draft-amendments-2026-schedule-vii"
+    ]
+   ]
+  },
+  {
    "id": "dpdp-six-months-to-go",
    "section": "Regulatory Radar",
    "cluster": "tax-legal-regulatory",
