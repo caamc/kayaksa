@@ -64,7 +64,7 @@ await refused(dev, first, {}, "a line signed for one person cannot be used by an
   h2.close(); r2.close();
 }
 const mine = { room: R, who: "ria@kayaksa.com" };
-if (ok(sign({ ...mine, ...first }) === first.sig, "(the two expiry checks that follow use receipts signed here with this run's key, made exactly as the server makes them)")) {
+if (ok(sign({ ...mine, ...first }) === first.sig, "a receipt signed here with this run's own key, the way the server signs, comes out the same as the server's (the two expiry checks that follow rest on it)")) {
   const late = { ...first, seq: 90, exp: Date.now() - 1000 }; late.sig = sign({ ...mine, ...late });
   await refused(ria, late, {}, "a correctly signed receipt that has expired is refused");
   const far = { ...first, seq: 91, exp: Date.now() + 600_000 }; far.sig = sign({ ...mine, ...far });
@@ -111,7 +111,7 @@ for (let i = 0; i < 4; i++) {
 for (const [, x, y] of racing) { say(ria, x); say(tab, x); say(tab, y); say(ria, y); } // sixteen messages, no pauses
 pieces += 4; await sleep(900);
 t = rows(R);
-ok(racing.every(([w]) => count(t, w) === 1 && shown(host, w) === 1), `four pieces, each handed in four times at once over two connections (the receipt and a retry's receipt), are four lines: ${racing.map(([w]) => count(t, w)).join(", ")}`);
+ok(racing.every(([w]) => count(t, w) === 1 && shown(host, w) === 1), `four pieces, each handed in four times at once over two connections, as the receipt and as a retry's receipt, are four lines (lines for each: ${racing.map(([w]) => count(t, w)).join(", ")})`);
 
 console.log("Lines that arrive out of order");
 await calm();
@@ -131,7 +131,7 @@ const hindi = await d(9, order[7], 0, { lang: "hi" });
 say(dev, hindi); pieces += 8; await sleep(500);
 t = rows(R);
 const inOrder = (list) => list.filter((x) => order.includes(x));
-ok(same(inOrder(t.map((r) => r.text)), order), `the transcript holds them in the order they were spoken, not the order they arrived: ${inOrder(t.map((r) => r.text)).map((x) => x.split(/[ ,.]/)[0]).join(" · ")}`);
+ok(same(inOrder(t.map((r) => r.text)), order), `the transcript holds them in the order they were spoken, not the order they arrived (${inOrder(t.map((r) => r.text)).map((x) => x.split(/[ ,.]/)[0]).join(" · ")})`);
 ok(p8.at < p7.at && same(t.filter((r) => r.speaker === "Dev Shah").map((r) => r.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9]), "…one speaker's lines always follow that speaker's own numbering, even where the server's estimate of the time put a later piece first");
 ok(hindi.lang === "hi" && !!hindi.en && t.some((r) => r.text === order[7] && r.lang === "hi" && r.text_en === hindi.en), "speech in Hindi is kept as spoken with its English beside it (simulated models)");
 
@@ -146,7 +146,7 @@ console.log("The meeting room loses what it held in memory");
 const before = await hear(ria, "Said just before the room went quiet.", { st: S1, seq: 20 });
 say(ria, before); pieces++; await sleep(500);
 const lines = (list, ...texts) => texts.map((x) => count(list, x)).join(" and ");
-ok(count(rows(R), before.text) === 1, "(a line is written, once, just before the room goes quiet)");
+ok(count(rows(R), before.text) === 1, "a line is written, once, just before the room goes quiet");
 note("nothing is sent to the meeting room for 20 seconds; the local runtime puts an idle room object to sleep after about 10 and drops its memory");
 await sleep(20_000);
 say(ria, before); say(ria, old); say(tab, before); await sleep(600);
