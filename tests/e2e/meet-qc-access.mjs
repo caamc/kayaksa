@@ -34,7 +34,16 @@ const c1 = await client(browser, H, chA, "Priya Shah", PRIYA, "Acme Ltd", { errs
 const c2 = await client(browser, H, chB, "Omar Khan", OMAR, "Beta LLC", { errs });    // a client who is not
 const C1 = c1.page, C2 = c2.page;
 const anon = await (await ctx(browser)).newPage(); await anon.goto(`${BASE}/login`);
+// Any "500" a signed-in page is given is noted with its address, so a server fault during the run can be traced.
+const faults = [];
+for (const [who, p] of [["host", H], ["invited colleague", S1], ["other colleague", S2], ["invited client", C1], ["other client", C2]]) p.on("response", (r) => { if (r.status() === 500) faults.push(`${who}: ${r.request().method()} ${new URL(r.url()).pathname}`); });
 const GUEST_IN = `guest.in.${tag}@ext.example`, GUEST_OUT = `guest.out.${tag}@ext.example`;
+// The signed-in pages are only here for their sessions. Left on the workspace they would check for news every
+// few seconds, at the same moments this suite writes to the local database with the command-line tool; the
+// local file then locks now and then and a page is told "Something went wrong". Parked on a page that does
+// nothing, they ask the worker only what a check asks.
+const park = async (...pages) => { for (const p of pages) await p.goto(`${BASE}/healthz`); };
+await park(H, S1, S2, C1, C2);
 const cookieOf = async (p) => (await p.context().cookies()).filter((c) => /kmeet_sid$/.test(c.name)).map((c) => `${c.name}=${c.value}`).join("; ");
 const hostCookie = await cookieOf(H);
 
@@ -260,7 +269,7 @@ console.log("\nHighly confidential: no recording, captions, transcript or minute
   const reasons = new Set(rows.map((x) => `${x.outcome}:${x.reason}`));
   ok(rows.length > 40 && ["D:host", "L:invited", "R:not_invited", "R:link_refused", "R:no_credentials"].every((x) => reasons.has(x)), `every access decision is audited with its outcome and reason (${rows.length} entries: ${[...reasons].join(", ")})`);
   ok(!JSON.stringify(rows).includes("Sealed") && rows.every((x) => x.access === "confidential" && x.room === room), "…and no audit entry carries the meeting's title");
-  ok(sql(`SELECT COUNT(*) n FROM audit_log WHERE action = 'meet.access' AND detail LIKE '%${M.private}%'`)[0].n === 0, "(only Highly confidential meetings are audited answer by answer)");
+  ok(sql(`SELECT COUNT(*) n FROM audit_log WHERE action = 'meet.access' AND detail LIKE '%${M.private}%'`)[0].n === 0, "a private meeting leaves no such entries: only Highly confidential meetings are audited answer by answer");
   // Creating one: not in an open channel, where any colleague could add themselves.
   const openCh = await chan(H, `Open floor ${tag}`, { private: false });
   const bad = await api(H, "/api/ws/meetings", "POST", { channel_id: openCh, title: "Board", access: "confidential" });
@@ -331,6 +340,7 @@ console.log("\nThe class is a plain choice when scheduling, and is shown where t
   await C1.goto(`${BASE}/app#new`); await C1.waitForSelector("dialog input[name=ma]");
   o = await C1.evaluate(() => [...document.querySelectorAll("dialog input[name=ma]")].map((i) => i.value));
   ok(o.join() === "private,confidential", "a client is offered Private and Highly confidential only");
+  await park(C1);
   // The room: the join page names the class; a guest who must wait is told the host lets them in.
   const g = await (await ctx(browser)).newPage();
   await g.goto(`${BASE}/${M.private}?t=${link(M.private, "guest")}`); await g.waitForSelector("#join");
@@ -351,7 +361,7 @@ console.log("\nThe class is a plain choice when scheduling, and is shown where t
   await H.click("#brec"); await sleep(600);
   const toastText = await H.evaluate(() => [...document.querySelectorAll(".kt")].map((x) => x.textContent).join(" | "));
   ok(/Highly confidential meeting/.test(pre) && /not recorded, captioned or transcribed/.test(pre) && pill === "Highly confidential" && /not recorded, captioned or transcribed/.test(toastText), "in a Highly confidential meeting the host sees the class before joining and in the room, and Record explains why it is off");
-  await H.goto(`${BASE}/app`); await H.waitForSelector(".rail");
+  await park(H);
 }
 
 // ================================================================ 10. the staff portal
@@ -468,6 +478,7 @@ else try {
 } catch (e) { ok(false, `the staff portal checks stopped early: ${String(e?.stack || e).slice(0, 400)}`); }
 finally { P.stop?.(); }
 
+if (faults.length) note(`the Meet worker answered 500 to ${faults.length} request${faults.length === 1 ? "" : "s"} from signed-in pages: ${faults.slice(0, 8).join("; ")}`);
 console.log("script errors:", errs.slice(0, 6));
 await browser.close();
 ok(errs.length === 0, "no script errors");
