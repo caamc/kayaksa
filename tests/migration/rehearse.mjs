@@ -364,7 +364,7 @@ for (scenario of SCENARIOS) {
     const stmts = real.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").split(";").map((s) => s.trim()).filter(Boolean);
     b.sql(stmts.slice(0, 4).join("; "));
     const stuck = b.migrate();
-    const why = stuck.said.replace(/\s+/g, " ").match(/duplicate column name[^│.]*|already exists[^│.]*/)?.[0] || stuck.said.replace(/\s+/g, " ").slice(-160);
+    const why = stuck.said.replace(/\s+/g, " ").match(/duplicate column name: \w+|index \w+ already exists/)?.[0] || stuck.said.replace(/\s+/g, " ").slice(-160);
     ok(!stuck.ok, "a half-done 0012 cannot simply be applied again: the tool stops at the first thing that already exists", why.slice(0, 100));
     finding("A half-done 0012 is not repaired by running it again. The forward repair below finishes it; nothing is dropped.");
     // Forward repair: skip columns that exist, create indexes only if missing, run the data fixes again
