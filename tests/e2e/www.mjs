@@ -1,4 +1,6 @@
 // End-to-end check of www.kayaksa.com against `wrangler dev` (default http://127.0.0.1:8701).
+// `ai` and `vectorize` in apps/www/wrangler.jsonc need a Cloudflare account. Without one, start the site from a copy of
+// that file without those two bindings (and with the D1 migrations applied); every check here passes without them.
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 import { mkdirSync } from "node:fs";
@@ -18,7 +20,10 @@ page.on("console", (m) => { if (m.type() === "error" && !/favicon|Failed to load
 
 await page.goto(BASE + "/");
 await page.waitForSelector("#main .hero, #main .page:not(.ssr)", { timeout: 15000 });
-check((await page.title()) === "Kayak Strategic Advisors", "home renders");
+// The home title has carried the short name "Kayak SA" since the brand-signals change; the server and the page script must agree on it.
+const HOME_TITLE = "Kayak Strategic Advisors (Kayak SA) | Advisory in Mumbai and Thane";
+const sent = ((await (await page.request.get(BASE + "/")).text()).match(/<title>(.*?)<\/title>/) || [])[1];
+check((await page.title()) === HOME_TITLE && sent === HOME_TITLE, "home renders");
 await page.waitForTimeout(800);
 await page.screenshot({ path: OUT + "www-home.png" });
 // navigation uses real paths
@@ -47,8 +52,13 @@ await page.click(".kay-launch");
 await page.waitForSelector(".kay-panel:not([hidden]) .kay-msg.assistant");
 check((await page.textContent(".kay-log")).includes("I'm Kay"), "Kay greets the visitor");
 await page.screenshot({ path: OUT + "www-kay.png" });
+// Kay shows her voice notice first and listens only once the visitor agrees (the decision is saved by /api/kay/voice/consent).
 await page.click('[data-k="voice"]');
-await page.waitForSelector(".kay-stage:not([hidden])");
+await page.waitForSelector('.kay-notice:not([hidden]) [data-n="yes"]');
+check((await page.textContent(".kay-notice")).includes("Before you speak to Kay") && (await page.$eval(".kay-stage", (e) => e.hidden)), "Kay shows the voice notice before she listens");
+const [agreed] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/kay/voice/consent")), page.click('.kay-notice [data-n="yes"]')]);
+await page.waitForSelector(".kay-stage:not([hidden])", { timeout: 10000 }).catch(() => {});
+check(agreed.status() === 200 && !(await page.$eval(".kay-stage", (e) => e.hidden)) && (await page.$eval(".kay-notice", (e) => e.hidden)), "Kay's voice stage opens once the notice is accepted");
 await page.screenshot({ path: OUT + "www-kay-voice.png" });
 await page.click('[data-k="text"]');
 // SSR content for crawlers
