@@ -331,8 +331,10 @@ console.log("Uploads fail for a while, and then one part is refused once");
 console.log("The browser may only hold so much");
 {
   const R = newMeeting("meeting", 0, "QC cap");
-  const CAP = 3 * MiB; // the real limit is 60 MiB; the page takes it from the server's answer, lowered here to keep the test short
-  const p = await recordingHost(browser, R, { scene: "busy", errs: [], before: (p) => p.route("**/api/rec/*/start", async (route) => { const res = await route.fetch(); const j = await res.json(); return route.fulfill({ response: res, json: { ...j, maxHeld: CAP } }); }) });
+  // The real limit is 60 MiB; the page takes it from the server's answer, lowered here to keep the test short.
+  // The camera scene is used because its size is steady (about 0.15 MiB every two seconds).
+  const CAP = 1 * MiB;
+  const p = await recordingHost(browser, R, { scene: "camera", errs: [], before: (p) => p.route("**/api/rec/*/start", async (route) => { const res = await route.fetch(); const j = await res.json(); return route.fulfill({ response: res, json: { ...j, maxHeld: CAP } }); }) });
   await p.route(/\/api\/rec\/[^/]+\/[^/]+\/(tail\/)?\d+/, (route) => (route.request().method() === "PUT" ? route.abort("connectionfailed") : route.continue()));
   const id = await startRec(p);
   const stopped = await p.waitForSelector("text=Recording has stopped", { timeout: 60000 }).catch(() => null);
@@ -345,9 +347,9 @@ console.log("The browser may only hold so much");
   await p.waitForFunction(() => [...document.querySelectorAll(".kt")].some((t) => /Recording saved|NOT saved|could not reach/.test(t.textContent)), null, { timeout: 60000 }).catch(() => {});
   const said = (await toasts(p)).filter((t) => /Recording saved|NOT saved|could not reach/.test(t)).at(-1) || "";
   const rec = recRow(id), x = await saved(rec, "stopped at the limit");
-  // The limit is looked at each time the recorder hands over (about 1.2 MiB of this busy video every two
-  // seconds), and stopping the recorder hands over what it still had: so up to two handovers past the limit.
-  ok(rec.size >= CAP && rec.size < CAP + 2.5 * MiB, `it stopped at the limit, no more than two handovers past it (${(rec.size / MiB).toFixed(2)} MiB held, limit ${CAP / MiB} MiB)`);
+  // The limit is looked at each time the recorder hands over, and stopping the recorder hands over what it
+  // still had: so up to two handovers past the limit (0.3 MiB here; 0.75 MiB is allowed).
+  ok(rec.size >= CAP && rec.size < CAP + 0.75 * MiB, `it stopped at the limit, no more than two handovers past it (${(rec.size / MiB).toFixed(2)} MiB held, limit ${CAP / MiB} MiB)`);
   ok(rec.status === "ready" && rec.complete === 1 && x.good && x.plays && /Recording saved \(/.test(said), `once uploads work, everything recorded until then is saved and plays (${x.seconds} s of ${(length / 1000).toFixed(1)} s; “${said}”)`);
   await p.context().close();
 }
