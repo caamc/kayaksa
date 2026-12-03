@@ -9,6 +9,7 @@ import { audit } from "../../../packages/core/src/session";
 import { readJson, str } from "../../../packages/core/src/http";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
 import { modelFor } from "../../../packages/core/src/ai";
+import { siteOrigin, PRODUCTION } from "../../../packages/core/src/site";
 import { Env, User, atLeast, superadmins } from "./env";
 
 // The KSA icon library (Brand Manual, 48 icons); "The month in numbers" uses the subject icons.
@@ -253,7 +254,7 @@ export async function scheduledConfluence(env: Env) {
   const r = await advance(env, id, 9 * 60_000);
   if (r.status === "draft" && mailEnabled(env)) {
     const fresh = await env.WWW_DB.prepare("SELECT preview_token FROM editions WHERE id = ?").bind(id).first<any>();
-    for (const to of superadmins(env)) await sendMail(env, to, `Confluence ${periodOf(id).month} is drafted and waiting for review`, mailHtml({ site: "CONFLUENCE", title: `Confluence, ${periodOf(id).month}`, intro: `The draft covering ${periodOf(id).period} is ready. Nothing has been published. Review it, edit anything you wish, and release it only when you are satisfied.`, action: { label: "Review the draft", url: "https://internal.kayaksa.com/app#/confluence/" + id }, outro: `Preview: ${WWW}/confluence/${id}?preview=${fresh?.preview_token}` }));
+    for (const to of superadmins(env)) await sendMail(env, to, `Confluence ${periodOf(id).month} is drafted and waiting for review`, mailHtml({ site: "CONFLUENCE", title: `Confluence, ${periodOf(id).month}`, intro: `The draft covering ${periodOf(id).period} is ready. Nothing has been published. Review it, edit anything you wish, and release it only when you are satisfied.`, action: { label: "Review the draft", url: `${siteOrigin(env.SITE_URL, PRODUCTION.internal)}/app#/confluence/${id}` }, outro: `Preview: ${WWW}/confluence/${id}?preview=${fresh?.preview_token}` }));
   }
 }
 
@@ -322,7 +323,7 @@ confluence.post("/:id/submit", async (c) => {
   if (!row || row.status !== "draft") return c.json({ error: "Only a finished draft can be sent for approval." }, 400);
   const problems = check(JSON.parse(row.data));
   await db(c).prepare("UPDATE editions SET status = 'submitted', submitted_by = ?, submitted_at = ?, history = ?, updated_at = ? WHERE id = ?").bind(c.get("user").email, new Date().toISOString(), hist(row, c.get("user").email, "sent for approval", problems.join("; ")), new Date().toISOString(), row.id).run();
-  if (mailEnabled(c.env)) for (const to of superadmins(c.env)) await sendMail(c.env, to, `Approval needed: Confluence ${periodOf(row.id).month}`, mailHtml({ site: "CONFLUENCE", title: "Confluence is waiting for your approval", intro: `${c.get("user").name || c.get("user").email} has sent Confluence, ${periodOf(row.id).month}, for your approval. It will not be published until you release it.${problems.length ? `<br><br>Open checks: ${problems.join("; ")}` : ""}`, action: { label: "Review and release", url: "https://internal.kayaksa.com/app#/confluence/" + row.id } }));
+  if (mailEnabled(c.env)) for (const to of superadmins(c.env)) await sendMail(c.env, to, `Approval needed: Confluence ${periodOf(row.id).month}`, mailHtml({ site: "CONFLUENCE", title: "Confluence is waiting for your approval", intro: `${c.get("user").name || c.get("user").email} has sent Confluence, ${periodOf(row.id).month}, for your approval. It will not be published until you release it.${problems.length ? `<br><br>Open checks: ${problems.join("; ")}` : ""}`, action: { label: "Review and release", url: `${siteOrigin(c.env.SITE_URL, PRODUCTION.internal)}/app#/confluence/${row.id}` } }));
   await audit(c, c.env.DB, c.get("user").id, "confluence.submitted", { id: row.id });
   return c.json({ ok: true });
 });
