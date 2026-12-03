@@ -7,21 +7,23 @@ import { securityHeaders, sameOrigin, str, rateLimit } from "../../../packages/c
 import { stagingRibbon, isStaging } from "../../../packages/core/src/site";
 import { shield, auditFull } from "../../../packages/core/src/shield";
 import { verifyMeet, type MeetClaims } from "../../../packages/core/src/meettoken";
+import { decideAccess, accessFacts, accessOf, ACCESS_LABEL, type MeetAccess } from "../../../packages/core/src/meetaccess";
 import { Room } from "./room";
 import { Space } from "./space";
 export { Room, Space };
 
 import type { Env } from "./env";
 import { auth, currentMember, needMember, employeeOnly } from "./auth";
-import { ws, serveFile, mayJoin } from "./workspace";
+import { ws, serveFile } from "./workspace";
 import { people, castPublic } from "./people";
 import { calApi, calPages } from "./calendar";
 import { gate as usageGate } from "./usage";
-import { REC_PART, partRefusal, partsOf, finishRecording } from "./recordings";
+import { REC_PART, REC_SLICE_MS, REC_MAX_HELD, partRefusal, partsOf, finishRecording, addCheckpoint, dropCheckpoints, recordingState, wrongType, sha256Hex } from "./recordings";
+import { containerOfMime, fileOf } from "../../../packages/core/src/recording";
 import { captionReceipt, segmentAsked, RECEIPT_MS, type Segment } from "./captions";
 import { translate, langCode, langName } from "./translate";
 import { desktopDownloadsOpen, olderThan, DESKTOP_SAFE_FROM } from "../public/assets/desktop-release.js";
-type C = { Bindings: Env; Variables: { claims: MeetClaims; meeting: any } };
+type C = { Bindings: Env; Variables: { claims: RoomClaims; meeting: any; access: MeetAccess } };
 const app = new Hono<C>();
 const ROOM_RE = /^[a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3}$/;
 
@@ -40,51 +42,74 @@ app.use("*", shield("meet", (e) => e.DB, { allowGoodBots: false, burstLimit: 150
 app.use("/api/*", sameOrigin());
 
 // ---------------------------------------------------------------- access
-// A meeting can be joined with a signed invitation link (guests, old links) or, when there is none,
-// with a Meet by Kayak account that is entitled to the meeting (host, Kayak employee, invited client,
-// or member of the channel the meeting belongs to).
+// Who may join is one decision, made in packages/core/src/meetaccess.ts from the meeting's class (open,
+// organisation, private, highly confidential), the account signed in and any signed invitation link.
+// Being a Kayak employee, an administrator or support opens nothing by itself. The same decision guards
+// the join page, the live connection and every route below that reads or adds to a meeting.
 type Refusal = { status: 401 | 403 | 404; code: string; error: string };
 const REFUSE: Record<string, Refusal> = {
   link: { status: 401, code: "link", error: "This invitation link is not valid or has expired. Ask the host for a new one." },
   signin: { status: 401, code: "signin", error: "Sign in to join this meeting." },
+  // A link was shown, but this meeting opens only to the people it was shared with, signed in as themselves.
+  account: { status: 401, code: "account", error: "Sign in with the account this meeting was shared with. An invitation link can't open it." },
   not_invited: { status: 403, code: "not_invited", error: "This meeting hasn't been shared with your account. Ask the host to invite you, or open the guest link they sent you." },
+  uninvited: { status: 403, code: "uninvited", error: "This invitation no longer opens this meeting. Ask the host to invite you again." },
   none: { status: 404, code: "none", error: "This meeting does not exist. Check the address with the host." },
   cancelled: { status: 404, code: "cancelled", error: "This meeting was cancelled." },
 };
-/** Who is asking, and may they join? Returns the claims, or the reason they may not (so the page can say what to do). */
-async function accessTo(c: any, roomId?: string): Promise<MeetClaims | Refusal> {
+/** What the meeting room is told about someone: built here, never taken from the browser. `w`: must wait for the host. */
+type RoomClaims = MeetClaims & { w?: boolean };
+type Entry = { claims: RoomClaims; meeting: any; access: MeetAccess };
+/** Who is asking, and may they join? Returns their claims and the meeting, or the reason they may not (so the page can say what to do). */
+async function accessTo(c: any, roomId?: string): Promise<Entry | Refusal> {
   const id = roomId || c.req.param("room");
   const t = c.req.query("t") || c.req.header("X-Meet-Token");
-  if (t) {
-    const cl = await verifyMeet(c.env.MEET_SIGNING_KEY, t);
-    return cl && (!id || cl.r === id) ? cl : REFUSE.link;
+  const cl = t ? await verifyMeet(c.env.MEET_SIGNING_KEY, t) : null;
+  const link = cl && cl.r === id ? cl : null;
+  const m = await currentMember(c);
+  // Nothing about a meeting, not even whether it exists, is said to someone with neither a link nor a session.
+  // (A knock like that on a Highly confidential meeting is still written down.)
+  if (!link && !m) {
+    if (id && ROOM_RE.test(id)) {
+      const row: any = await c.env.DB.prepare("SELECT COALESCE(p.access, m.access) access FROM meetings m LEFT JOIN meetings p ON p.id = m.parent_id WHERE m.id = ? AND m.status != 'cancelled'").bind(id).first();
+      if (row && accessOf(row.access) === "confidential") await auditAccess(c, id, { outcome: "R", reason: t ? "bad_link" : "no_credentials", via: null }, null, null);
+    }
+    return t ? REFUSE.link : REFUSE.signin;
   }
   if (!id || !ROOM_RE.test(id)) return REFUSE.none;
-  const m = await currentMember(c);
-  if (!m) return REFUSE.signin;
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(id).first();
   if (!mt) return REFUSE.none;
   if (mt.status === "cancelled") return REFUSE.cancelled;
-  if (!(await mayJoin(c.env, m, mt))) return REFUSE.not_invited;
-  const host = mt.host_email === m.email || (mt.parent_id && m.kind === "employee" && ((await c.env.DB.prepare("SELECT host_email FROM meetings WHERE id = ?").bind(mt.parent_id).first()) as any)?.host_email === m.email);
-  return { r: id, role: host ? "host" : m.kind === "employee" ? "member" : "guest", n: m.name, e: m.email, x: Date.now() + 12 * 3_600_000 };
+  const f = await accessFacts(c.env.DB, mt, { email: m?.email, memberId: m?.id, linkEmail: link?.e });
+  const d = decideAccess(mt, f.parent, { account: m, inConversation: f.inConversation, host: f.host, link: link ? { role: link.role, email: link.e, inConversation: f.linkInConversation } : null });
+  if (d.access === "confidential") await auditAccess(c, id, d, m?.id || null, (d.via === "link" ? link?.e : m?.email) || null);
+  if (d.outcome === "R") {
+    if (t && !link) return REFUSE.link;
+    if (m) return REFUSE.not_invited;
+    return d.reason === "link_not_invited" ? REFUSE.uninvited : d.access === "confidential" ? REFUSE.account : REFUSE.link;
+  }
+  const who = d.via === "link" ? { n: link!.n, e: link!.e } : { n: m!.name, e: m!.email };
+  return { claims: { r: id, role: d.role!, ...who, x: Date.now() + 12 * 3_600_000, ...(d.outcome === "W" ? { w: true } : {}) }, meeting: mt, access: d.access };
 }
-const refused = (a: MeetClaims | Refusal): a is Refusal => "status" in a;
+/** Highly confidential: every answer, yes or no, is kept with its reason. Never the title or anything said. */
+const auditAccess = (c: any, room: string, d: { outcome: string; reason: string; via: string | null }, memberId: string | null, who: string | null) =>
+  auditFull(c as any, c.env.DB, memberId, "meet.access", { room, access: "confidential", outcome: d.outcome, reason: d.reason, via: d.via, who, at: String(c.req.path).replace(room, ":room").slice(0, 60) });
+const refused = (a: Entry | Refusal): a is Refusal => "status" in a;
 async function needRoom(c: any, next: () => Promise<void>) {
-  const cl = await accessTo(c);
-  if (refused(cl)) return c.json({ error: cl.error, code: cl.code }, cl.status);
-  const id = c.req.param("room") || cl.r;
-  const m = await c.env.DB.prepare("SELECT id, title, kind, host_name, starts_at, duration_min, lobby, status FROM meetings WHERE id = ?").bind(id).first();
-  if (!m) return c.json({ error: REFUSE.none.error, code: "none" }, 404);
-  if (m.status === "cancelled") return c.json({ error: REFUSE.cancelled.error, code: "cancelled" }, 404);
-  c.set("claims", cl);
-  c.set("meeting", m);
+  const a = await accessTo(c);
+  if (refused(a)) return c.json({ error: a.error, code: a.code }, a.status);
+  c.set("claims", a.claims);
+  c.set("meeting", a.meeting);
+  c.set("access", a.access);
   await next();
 }
+/** Highly confidential meetings are not recorded, captioned, transcribed or summarised. Refused here, whatever the page shows. */
+const notConfidential = (what: string) => async (c: any, next: () => Promise<void>) =>
+  c.get("access") === "confidential" ? c.json({ error: `This meeting is Highly confidential, so ${what}.`, code: "confidential" }, 403) : next();
 
 app.get("/api/room/:room", needRoom, (c) => {
-  const cl = c.get("claims"), m = c.get("meeting");
-  return c.json({ id: m.id, title: m.title, kind: m.kind, host: m.host_name, startsAt: m.starts_at, status: m.status, role: cl.role, name: cl.n || null, email: cl.e || null, lobby: !!m.lobby, ai: !!c.env.AI });
+  const cl = c.get("claims"), m = c.get("meeting"), access = c.get("access");
+  return c.json({ id: m.id, title: m.title, kind: m.kind, host: m.host_name, startsAt: m.starts_at, status: m.status, role: cl.role, name: cl.n || null, email: cl.e || null, lobby: !!m.lobby || !!cl.w, wait: !!cl.w, access, accessLabel: ACCESS_LABEL[access], ai: !!c.env.AI && access !== "confidential" });
 });
 
 // STUN tells each browser its public address; TURN relays media only when a firewall blocks direct paths.
@@ -107,21 +132,22 @@ app.get("/ws/:room", async (c) => {
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin) return c.text("Forbidden", 403);
   const id = c.req.param("room");
-  const cl = await accessTo(c, id);
-  if (refused(cl)) return c.text(cl.error, cl.status);
-  const m = await c.env.DB.prepare("SELECT id, title, kind, lobby, status FROM meetings WHERE id = ?").bind(id).first<any>();
-  if (!m || m.status === "cancelled") return c.text("Not found", 404);
+  const a = await accessTo(c, id);
+  if (refused(a)) return c.text(a.error, a.status);
+  const cl = a.claims, mt = a.meeting;
+  // Only the name is the person's own to choose, and only when their account or link carries none. The
+  // role and whether they must wait come from the decision above, whatever the address asks for.
   const claims = { ...cl, n: cl.n || str(c.req.query("name"), 60) || "Guest" };
-  await auditFull(c as any, c.env.DB, cl.e || null, "meet.joined", { room: id, role: cl.role, name: claims.n });
+  await auditFull(c as any, c.env.DB, cl.e || null, "meet.joined", { room: id, role: cl.role, name: claims.n, ...(cl.w ? { wait: true } : {}) });
   const stub = c.env.ROOMS.get(c.env.ROOMS.idFromName(id));
   const h = new Headers(c.req.raw.headers);
   h.set("X-Claims", JSON.stringify(claims));
-  h.set("X-Meeting", JSON.stringify(m));
+  h.set("X-Meeting", JSON.stringify({ id: mt.id, title: mt.title, kind: mt.kind, lobby: mt.lobby, status: mt.status, access: a.access }));
   return stub.fetch(new Request(c.req.url, { headers: h }));
 });
 
 // ---------------------------------------------------------------- live captions (Workers AI Whisper)
-app.post("/api/transcribe/:room", needRoom, async (c) => {
+app.post("/api/transcribe/:room", needRoom, notConfidential("nothing said in it is captioned or transcribed"), async (c) => {
   if (!c.env.AI) return c.json({ error: "Captions are not switched on for Meet (Kayak AI is not connected). Tell your Kayak administrator.", code: "ai_off" }, 503);
   const cl = c.get("claims");
   // The page names the piece of speech it is sending (its run of captions, the piece's number, how long
@@ -328,54 +354,93 @@ app.get("/api/notes/:room", needRoom, hostOnlyNotes, async (c) => {
 async function hostOnlyNotes(c: any, next: () => Promise<void>) { return c.get("claims").role === "host" ? next() : c.json({ error: "Only the host can export the Notes.AI record." }, 403); }
 
 // ---------------------------------------------------------------- recordings (Kayak's own R2 storage)
+// Only the host may start, feed, look at or close a recording, and only through its own meeting.
 const hostOnly = async (c: any, next: () => Promise<void>) => (c.get("claims").role === "host" ? next() : c.json({ error: "Only the host can record." }, 403));
+const REC_CLOSED = { error: "This recording is closed. Start a new one to keep recording.", code: "rec_closed" };
+const openRecording = (c: any) => c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ? AND status = 'recording'").bind(c.req.param("id"), c.req.param("room")).first();
 
-app.post("/api/rec/:room/start", needRoom, hostOnly, async (c) => {
+// The browser says which kind of video its recorder makes (WebM, or MP4 in Safari). The file is named for
+// that kind, and the first bytes that arrive must be that kind, so nothing is stored under a wrong name.
+app.post("/api/rec/:room/start", needRoom, hostOnly, notConfidential("it can't be recorded"), async (c) => {
   const cl = c.get("claims");
+  const b = await c.req.json<any>().catch(() => ({}));
+  const mime = str(b?.mime, 100);
+  const kind = containerOfMime(mime);
+  if (mime && !kind) return c.json({ error: "This browser records in a format Meet by Kayak can't keep. Use a current version of Chrome, Edge, Firefox or Safari.", code: "rec_type" }, 400);
   const id = crypto.randomUUID();
-  const key = `recordings/${cl.r}/${new Date().toISOString().replace(/[:.]/g, "-")}.webm`;
-  const up = await c.env.REC.createMultipartUpload(key, { httpMetadata: { contentType: "video/webm" }, customMetadata: { room: cl.r, by: cl.n || "" } });
-  await c.env.DB.prepare("INSERT INTO recordings (id, meeting_id, r2_key, upload_id, parts, by_name, started_at) VALUES (?,?,?,?,?,?,?)").bind(id, cl.r, key, up.uploadId, "[]", cl.n || "Host", new Date().toISOString()).run();
-  await auditFull(c as any, c.env.DB, cl.e || null, "meet.recording_started", { room: cl.r, recording: id });
-  return c.json({ id, partSize: REC_PART });
+  const file = fileOf(kind || "webm"); // a page loaded before this change records WebM and says nothing
+  const key = `recordings/${cl.r}/${new Date().toISOString().replace(/[:.]/g, "-")}.${file.ext}`;
+  const up = await c.env.REC.createMultipartUpload(key, { httpMetadata: { contentType: file.type }, customMetadata: { room: cl.r, by: cl.n || "" } });
+  await c.env.DB.prepare("INSERT INTO recordings (id, meeting_id, r2_key, upload_id, parts, by_name, started_at, mime) VALUES (?,?,?,?,?,?,?,?)").bind(id, cl.r, key, up.uploadId, "[]", cl.n || "Host", new Date().toISOString(), mime || null).run();
+  await auditFull(c as any, c.env.DB, cl.e || null, "meet.recording_started", { room: cl.r, recording: id, type: mime || null });
+  return c.json({ id, partSize: REC_PART, sliceMs: REC_SLICE_MS, maxHeld: REC_MAX_HELD, checkpoints: true });
 });
 
 // Parts are exactly REC_PART bytes, except the last (sent with ?last=1), because storage only joins equal parts.
 app.put("/api/rec/:room/:id/:part", needRoom, hostOnly, async (c) => {
-  const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ? AND status = 'recording'").bind(c.req.param("id"), c.req.param("room")).first<any>();
-  if (!r) return c.json({ error: "This recording is closed. Start a new one to keep recording.", code: "rec_closed" }, 404);
+  const r = await openRecording(c);
+  if (!r) return c.json(REC_CLOSED, 404);
   const n = Number(c.req.param("part"));
   if (Number(c.req.header("Content-Length") || 0) > REC_PART + 1024) return c.json({ error: "Part too large." }, 413);
   const body = await c.req.arrayBuffer();
-  const no = partRefusal(n, body.byteLength, c.req.query("last") === "1");
+  const last = c.req.query("last") === "1";
+  const no = partRefusal(n, body.byteLength, last);
   if (no) return c.json({ error: no, code: "rec_part" }, body.byteLength > REC_PART ? 413 : 400);
+  // The browser sends the SHA-256 of what it meant to send. A part that arrived damaged is asked for again.
+  const sum = await sha256Hex(body), said = c.req.header("X-Rec-Sha256");
+  if (said && said !== sum) return c.json({ error: "A part of the recording did not arrive intact. It is being sent again.", code: "rec_sum" }, 400);
+  const bad = wrongType(r, n, 0, body);
+  if (bad) return c.json({ error: bad, code: "rec_type" }, 400);
   const up = c.env.REC.resumeMultipartUpload(r.r2_key, r.upload_id);
   const part = await up.uploadPart(n, body);
   // A part sent again (a retry after a slow answer) replaces the first copy in the list. The host's page
   // uploads one part at a time, so reading the list and writing it back cannot cross with another part.
-  const list = [...partsOf(r.parts).filter((x) => x.partNumber !== n), { partNumber: part.partNumber, etag: part.etag, size: body.byteLength }];
+  const list = [...partsOf(r.parts).filter((x) => x.partNumber !== n), { partNumber: part.partNumber, etag: part.etag, size: body.byteLength, sha256: sum, ...(last ? { last: true } : {}) }];
   await c.env.DB.prepare("UPDATE recordings SET parts = ?, size = ?, last_part_at = ? WHERE id = ?")
     .bind(JSON.stringify(list), list.reduce((a, x) => a + (x.size || 0), 0), new Date().toISOString(), r.id).run();
+  // The part is stored whole, so the checkpoints that were covering it can go.
+  await dropCheckpoints(c.env, r, n).catch((e) => console.error("meet.recording checkpoints not dropped", String(e?.message || e).slice(0, 200)));
   return c.json({ ok: true });
+});
+
+// A checkpoint: bytes of a part the browser is still filling, from byte :pos of part :part, with their SHA-256.
+app.put("/api/rec/:room/:id/tail/:part/:pos", needRoom, hostOnly, async (c) => {
+  const r = await openRecording(c);
+  if (!r) return c.json(REC_CLOSED, 404);
+  if (Number(c.req.header("Content-Length") || 0) > REC_PART + 1024) return c.json({ error: "Checkpoint too large." }, 413);
+  const out = await addCheckpoint(c.env, r, Number(c.req.param("part")), Number(c.req.param("pos")), await c.req.arrayBuffer(), c.req.header("X-Rec-Sha256") || "");
+  if ("ok" in out) return c.json(out);
+  const { status, ...why } = out;
+  return c.json(why, status);
+});
+
+// What the server holds, so a page that lost touch can carry on from there instead of starting again.
+app.get("/api/rec/:room/:id/state", needRoom, hostOnly, async (c) => {
+  const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ?").bind(c.req.param("id"), c.req.param("room")).first<any>();
+  if (!r) return c.json({ error: "Recording not found." }, 404);
+  const at = r.status === "recording" ? await recordingState(c.env, r) : { next: 0, held: r.size, fedAt: Date.parse(r.ended_at || r.started_at) || 0 };
+  return c.json({ status: r.status, next: at.next, held: at.held, size: r.size, idleMs: Math.max(0, Date.now() - at.fedAt), complete: r.complete == null ? null : !!r.complete, how: r.ended_how || null, container: r.container || null });
 });
 
 app.post("/api/rec/:room/:id/finish", needRoom, hostOnly, async (c) => {
   const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ?").bind(c.req.param("id"), c.req.param("room")).first<any>();
   if (!r) return c.json({ error: "Recording not found." }, 404);
-  // Already closed for a host who was disconnected: what had been uploaded is saved.
-  if (r.status === "ready" || r.status === "empty") return c.json({ ok: true, status: r.status, already: true });
+  // Already closed, by an earlier request or for a host who was disconnected: what had been uploaded is saved.
+  if (r.status === "ready" || r.status === "empty") return c.json({ ok: true, status: r.status, already: true, size: r.size, complete: !!r.complete, how: r.ended_how || null, container: r.container || null, checksum: r.checksum || null });
   if (r.status !== "recording") return c.json({ error: "This recording could not be saved earlier; tell your Kayak administrator.", code: "rec_finish" }, 409);
-  const out = await finishRecording(c.env, r, "stopped");
+  const b = await c.req.json<any>().catch(() => ({}));
+  const out = await finishRecording(c.env, r, "stopped", { bytes: Number.isInteger(b?.bytes) ? b.bytes : undefined });
+  if (out.status === "busy") return c.json({ error: "This recording is being closed. Ask again in a moment.", code: "rec_busy" }, 409);
   if (out.status === "failed") {
-    await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_failed", { room: r.meeting_id, recording: r.id, parts: out.parts });
-    return c.json({ error: `The recording could not be saved (${out.parts} parts were uploaded, but storage refused to join them). Tell your Kayak administrator.`, code: "rec_finish" }, 500);
+    await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_failed", { room: r.meeting_id, recording: r.id, parts: out.parts, why: out.error || null });
+    return c.json({ error: out.notVideo ? "The recording could not be saved: what was uploaded is not a WebM or MP4 video. Tell your Kayak administrator." : `The recording could not be saved (${out.parts} parts were uploaded, but storage refused to join them). Tell your Kayak administrator.`, code: "rec_finish" }, 500);
   }
-  await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_saved", { room: r.meeting_id, recording: r.id, parts: out.parts });
-  return c.json({ ok: true, status: out.status });
+  await auditFull(c as any, c.env.DB, c.get("claims").e || null, "meet.recording_saved", { room: r.meeting_id, recording: r.id, parts: out.parts, complete: !!out.complete, fromCheckpoints: out.tailBytes || 0, type: out.container || null });
+  return c.json({ ok: true, status: out.status, size: out.size || 0, complete: !!out.complete, how: out.how, container: out.container || null, checksum: out.checksum || null, fromCheckpoints: out.tailBytes || 0 });
 });
 
 // ---------------------------------------------------------------- minutes (Workers AI) and feedback
-app.post("/api/minutes/:room", needRoom, hostOnly, async (c) => {
+app.post("/api/minutes/:room", needRoom, hostOnly, notConfidential("no minutes are written for it"), async (c) => {
   const id = c.req.param("room");
   const out = await makeMinutes(c.env, id);
   return c.json(out);

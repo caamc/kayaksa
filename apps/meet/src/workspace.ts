@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import { readJson, str, email as cleanEmail, rateLimit } from "../../../packages/core/src/http";
 import { seal, unseal, randomToken, sha256hex } from "../../../packages/core/src/crypto";
 import { signMeet, newRoomId } from "../../../packages/core/src/meettoken";
+import { decideAccess, accessFacts, accessOf, defaultAccess, isAccess, hostOf, isParty, mayJoin as allowed, ACCESS_LABEL, type Decision, type MeetAccess } from "../../../packages/core/src/meetaccess";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
 import { meetUrl } from "../../../packages/core/src/site";
 import { auditFull } from "../../../packages/core/src/shield";
@@ -499,13 +500,16 @@ ws.get("/meetings", async (c) => {
   const m = me(c);
   const from = new Date(Date.now() - 3 * 3_600_000).toISOString();
   // Meet Calls have their own list (Calls); they are never shown as meetings.
-  const { results } = await c.env.DB.prepare(`SELECT m.id, m.title, m.kind, m.host_name, m.host_email, m.starts_at, m.duration_min, m.status, m.channel_id, ch.name channel_name FROM meetings m LEFT JOIN channels ch ON ch.id = m.channel_id
+  const { results } = await c.env.DB.prepare(`SELECT m.id, m.title, m.kind, m.access, m.invitees, m.host_name, m.host_email, m.starts_at, m.duration_min, m.status, m.channel_id, ch.name channel_name FROM meetings m LEFT JOIN channels ch ON ch.id = m.channel_id
     WHERE m.status IN ('scheduled','live') AND m.kind != 'call' AND m.parent_id IS NULL AND ((m.starts_at IS NULL AND m.created_at >= ?) OR m.starts_at >= ? OR m.status = 'live')
       AND (m.host_email = ? OR ${INVITED} OR m.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
     ORDER BY COALESCE(m.starts_at, m.created_at) LIMIT 100`).bind(new Date(Date.now() - 12 * 3_600_000).toISOString(), from, m.email, m.email, m.id).all<any>();
-  const recent = (await c.env.DB.prepare(`SELECT m.id, m.title, m.kind, m.started_at, m.ended_at, m.channel_id, (SELECT 1 FROM minutes WHERE meeting_id = m.id) has_minutes FROM meetings m
+  const recent = (await c.env.DB.prepare(`SELECT m.id, m.title, m.kind, m.access, m.invitees, m.host_email, m.started_at, m.ended_at, m.channel_id, (SELECT 1 FROM minutes WHERE meeting_id = m.id) has_minutes FROM meetings m
     WHERE m.status = 'ended' AND m.kind != 'call' AND m.parent_id IS NULL AND (m.host_email = ? OR ${INVITED} OR m.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)) ORDER BY m.ended_at DESC LIMIT 20`).bind(m.email, m.email, m.id).all<any>()).results;
-  return c.json({ upcoming: results, recent });
+  // The queries above pick the meetings this person hosts or is invited to; the shared rule has the last word.
+  const mine = await joinable(c.env, m, [...results, ...recent]);
+  const show = ({ invitees, ...x }: any) => ({ ...x, access: accessOf(x.access) });
+  return c.json({ upcoming: results.filter((x) => mine.has(x.id)).map(show), recent: recent.filter((x) => mine.has(x.id)).map(({ host_email, ...x }: any) => show(x)) });
 });
 ws.post("/meetings", async (c) => {
   const m = me(c);
@@ -519,12 +523,13 @@ ws.post("/meetings", async (c) => {
   const starts = b.startsAt ? new Date(b.startsAt) : null;
   if (starts && isNaN(+starts)) throw err("Check the date and time.");
   const invitees = (Array.isArray(b.invitees) ? b.invitees : String(b.invitees || "").split(/[\s,;]+/)).map((e: string) => cleanEmail(e)).filter(Boolean).slice(0, 100);
+  const access = accessChoice(m, b.access, kind, ch);
   const id = newRoomId();
   const title = str(b.title, 140) || (ch ? (ch.kind === "dm" ? "Call" : ch.name) : "Meeting");
-  await c.env.DB.prepare("INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at, channel_id) VALUES (?,?,?,?,?,?,?,?,?,'scheduled',?,?,?)")
-    .bind(id, title, kind, m.email, m.name, starts ? starts.toISOString() : null, Math.min(480, Math.max(15, Number(b.duration) || 30)), kind === "client" || kind === "webinar" || kind === "townhall" || b.lobby ? 1 : 0, JSON.stringify(invitees), m.id, now(), chId).run();
+  await c.env.DB.prepare("INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at, channel_id, access) VALUES (?,?,?,?,?,?,?,?,?,'scheduled',?,?,?,?)")
+    .bind(id, title, kind, m.email, m.name, starts ? starts.toISOString() : null, Math.min(480, Math.max(15, Number(b.duration) || 30)), kind === "client" || kind === "webinar" || kind === "townhall" || b.lobby ? 1 : 0, JSON.stringify(invitees), m.id, now(), chId, access).run();
   if (chId) await sysMsg(c.env, chId, starts ? `${m.name} scheduled “${title}” for ${starts.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST.` : `${m.name} started a meeting.`, "meeting", { meeting: id, title, startsAt: starts?.toISOString() || null });
-  await auditFull(c as any, c.env.DB, m.id, "meet.ws.meeting.created", { id, kind, channel: chId, invitees: invitees.length });
+  await auditFull(c as any, c.env.DB, m.id, "meet.ws.meeting.created", { id, kind, access, channel: chId, invitees: invitees.length });
   if (invitees.length) {
     const { results: inv } = await c.env.DB.prepare(`SELECT id FROM members WHERE email IN (${invitees.map(() => "?").join(",")})`).bind(...invitees).all<any>();
     await addActivity(c.env, inv.map((r: any) => r.id), { kind: "meeting", actor: m.id, channel: chId, ref: id, text: `${m.name} invited you to “${title}”${starts ? ` on ${starts.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST` : ""}` });
@@ -535,24 +540,57 @@ ws.post("/meetings", async (c) => {
 ws.get("/meetings/:id", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
-  if (!mt || !(await mayJoin(c.env, m, mt))) throw err("Meeting not found.", 404);
+  const d = mt ? await opening(c, mt) : null;
+  if (!d) throw err("Meeting not found.", 404);
   const minutes = await c.env.DB.prepare("SELECT summary, created_at FROM minutes WHERE meeting_id = ?").bind(mt.id).first();
   const host = mt.host_email === m.email;
+  const access = accessOf(mt.access);
+  // The guest link lets anyone holding it ask to join, so a Highly confidential meeting has none.
   let guestLink: string | null = null;
-  if (host && c.env.MEET_SIGNING_KEY) {
+  if (host && c.env.MEET_SIGNING_KEY && access !== "confidential") {
     const until = Math.max(Date.now(), mt.starts_at ? Date.parse(mt.starts_at) : 0) + 14 * 86_400_000;
     guestLink = `${meetUrl(c.env)}/${mt.id}?t=${await signMeet(c.env.MEET_SIGNING_KEY, { r: mt.id, role: "guest", x: until })}`;
   }
-  return c.json({ meeting: { ...mt, invitees: JSON.parse(mt.invitees || "[]") }, host, minutes, guestLink, url: `${meetUrl(c.env)}/${mt.id}` });
+  // Who else was invited is for the host and the people invited, not for someone an open or organisation meeting merely lets in.
+  return c.json({ meeting: { ...mt, access, invitees: isParty(d) ? JSON.parse(mt.invitees || "[]") : [] }, host, minutes, guestLink, accessLabel: ACCESS_LABEL[access], url: `${meetUrl(c.env)}/${mt.id}` });
 });
-// The host changes the title, time or length. Connected calendars and the conversation are told.
+// The host changes who is invited by email. Allowed before and during the meeting, so "ask the host to
+// invite you" is something the host can act on. Removing someone also stops a personal link sent to them.
+ws.post("/meetings/:id/invitees", async (c) => {
+  const m = me(c);
+  const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
+  if (!mt || mt.kind === "call" || !(await mayOpen(c, mt))) throw err("Meeting not found.", 404);
+  if (mt.host_email !== m.email) throw err("Only the host can change who is invited.", 403);
+  if (mt.status !== "scheduled" && mt.status !== "live") throw err("This meeting is over.", 409);
+  if (!isEmp(m)) throw err("Only Kayak team members can invite people by email. Everyone in the conversation is already invited.", 403);
+  const b = await readJson<any>(c, 16_384);
+  const before: string[] = JSON.parse(mt.invitees || "[]");
+  const invitees = [...new Set<string>((Array.isArray(b.invitees) ? b.invitees : String(b.invitees || "").split(/[\s,;]+/)).map((e: string) => cleanEmail(e)).filter(Boolean))].slice(0, 100);
+  await c.env.DB.prepare("UPDATE meetings SET invitees = ? WHERE id = ?").bind(JSON.stringify(invitees), mt.id).run();
+  const added = invitees.filter((e) => !before.includes(e)), removed = before.filter((e) => !invitees.includes(e));
+  if (added.length) {
+    const { results: inv } = await c.env.DB.prepare(`SELECT id FROM members WHERE email IN (${added.map(() => "?").join(",")})`).bind(...added).all<any>();
+    await addActivity(c.env, inv.map((r: any) => r.id), { kind: "meeting", actor: m.id, channel: mt.channel_id, ref: mt.id, text: `${m.name} invited you to “${mt.title}”` });
+  }
+  await auditFull(c as any, c.env.DB, m.id, "meet.ws.meeting.invitees", { id: mt.id, added: added.length, removed: removed.length });
+  if (mt.starts_at) c.executionCtx.waitUntil(pushMeeting(c.env, mt.id).catch(() => {}));
+  return c.json({ ok: true, invitees });
+});
+// The host changes the title, time, length or who may join. Connected calendars and the conversation are told.
 ws.patch("/meetings/:id", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
-  if (!mt || mt.kind === "call" || !(await mayJoin(c.env, m, mt))) throw err("Meeting not found.", 404);
+  if (!mt || mt.kind === "call" || !(await mayOpen(c, mt))) throw err("Meeting not found.", 404);
   if (mt.host_email !== m.email) throw err("Only the host can change this meeting.", 403);
   if (mt.status !== "scheduled") throw err(mt.status === "live" ? "This meeting has already started." : "This meeting is over.", 409);
   const b = await readJson<any>(c, 4096);
+  // Who may join is the host's to set, and only before the meeting starts. Every change is kept in the audit log.
+  const was = accessOf(mt.access);
+  const access = b.access === undefined ? was : accessChoice(m, b.access, mt.kind, mt.channel_id ? await c.env.DB.prepare("SELECT id, kind, private FROM channels WHERE id = ?").bind(mt.channel_id).first() : null);
+  if (access !== was) {
+    await c.env.DB.prepare("UPDATE meetings SET access = ? WHERE id = ?").bind(access, mt.id).run();
+    await auditFull(c as any, c.env.DB, m.id, "meet.ws.meeting.access", { id: mt.id, from: was, to: access });
+  }
   const starts = b.startsAt === undefined ? (mt.starts_at ? new Date(mt.starts_at) : null) : b.startsAt ? new Date(b.startsAt) : null;
   if (starts && isNaN(+starts)) throw err("Check the date and time.");
   if (b.startsAt && starts && +starts < Date.now() - 5 * 60_000) throw err("Choose a time in the future.");
@@ -571,7 +609,7 @@ ws.patch("/meetings/:id", async (c) => {
   }
   await auditFull(c as any, c.env.DB, m.id, "meet.ws.meeting.changed", { id: mt.id, moved });
   if (starts) c.executionCtx.waitUntil(pushMeeting(c.env, mt.id).catch(() => {})); else c.executionCtx.waitUntil(removeMeeting(c.env, mt.id).catch(() => {}));
-  return c.json({ ok: true, startsAt: starts ? starts.toISOString() : null, title, duration });
+  return c.json({ ok: true, startsAt: starts ? starts.toISOString() : null, title, duration, access });
 });
 ws.post("/meetings/:id/cancel", async (c) => {
   const m = me(c);
@@ -588,20 +626,55 @@ ws.post("/meetings/:id/cancel", async (c) => {
 ws.get("/meetings/:id/ics", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
-  if (!mt || !mt.starts_at || !(await mayJoin(c.env, m, mt))) return c.text("Not found", 404);
+  if (!mt || !mt.starts_at || !(await mayOpen(c, mt))) return c.text("Not found", 404);
   const ics = meetingIcs(mt, meetUrl(c.env), now());
   return new Response(ics, { headers: { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": `attachment; filename="meeting-${mt.id}.ics"` } });
 });
 
-/** Who may join a meeting with their Meet by Kayak account (no invitation link needed). */
-export async function mayJoin(env: Env, m: Member, mt: any): Promise<boolean> {
+/** How a signed-in person stands towards a meeting: the shared rule, asked with their account alone (no link). */
+export async function standing(env: Env, m: Member, mt: any): Promise<Decision> {
+  const f = await accessFacts(env.DB, mt, { email: m.email, memberId: m.id });
+  return decideAccess(mt, f.parent, { account: m, inConversation: f.inConversation, host: f.host });
+}
+/** Who may join a meeting with their Meet by Kayak account, and so see what it leaves behind (minutes, calendar file, details). */
+async function mayJoin(env: Env, m: Member, mt: any): Promise<boolean> {
   if (!mt || mt.status === "cancelled") return false;
-  if (mt.host_email === m.email) return true;
-  if (m.kind === "employee") return true;
-  if (JSON.parse(mt.invitees || "[]").includes(m.email)) return true;
-  const chId = mt.channel_id || (mt.parent_id ? (await env.DB.prepare("SELECT channel_id FROM meetings WHERE id = ?").bind(mt.parent_id).first<any>())?.channel_id : null);
-  if (chId && (await env.DB.prepare("SELECT 1 FROM channel_members WHERE channel_id = ? AND member_id = ?").bind(chId, m.id).first())) return true;
-  return false;
+  return allowed(await standing(env, m, mt));
+}
+/** The same test for a request in hand: the decision when they may, null when they may not. For a Highly
+ *  confidential meeting every answer, yes or no, is kept with its reason. */
+async function opening(c: any, mt: any): Promise<Decision | null> {
+  const m = me(c);
+  if (!mt || mt.status === "cancelled") return null;
+  const d = await standing(c.env, m, mt);
+  if (d.access === "confidential") await auditFull(c as any, c.env.DB, m.id, "meet.access", { room: mt.id, access: d.access, outcome: d.outcome, reason: d.reason, via: d.via, who: m.email, at: String(c.req.path).replace(mt.id, ":room").slice(0, 60) });
+  return allowed(d) ? d : null;
+}
+export const mayOpen = async (c: any, mt: any) => !!(await opening(c, mt));
+/** Of these meeting rows, the ones this person could join. One pass, with the shared rule deciding each. */
+async function joinable(env: Env, m: Member, rows: any[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!rows.length) return out;
+  const mine = new Set((await env.DB.prepare("SELECT channel_id FROM channel_members WHERE member_id = ?").bind(m.id).all<any>()).results.map((r) => r.channel_id));
+  const hosts = new Map<string, Awaited<ReturnType<typeof hostOf>>>();
+  for (const r of rows) {
+    if (r.parent_id) { if (await mayJoin(env, m, r)) out.add(r.id); continue; }
+    if (accessOf(r.access) === "org" && !hosts.has(r.host_email)) hosts.set(r.host_email, await hostOf(env.DB, r.host_email));
+    if (allowed(decideAccess(r, null, { account: m, inConversation: !!r.channel_id && mine.has(r.channel_id), host: hosts.get(r.host_email) }))) out.add(r.id);
+  }
+  return out;
+}
+/**
+ * The class a host may give a meeting. Left out, it follows the kind of meeting. A client's meeting stays
+ * inside the conversation it was started from (clients cannot widen who is in a conversation either). A
+ * Highly confidential meeting cannot sit in an open channel, which any colleague may join by themselves.
+ */
+function accessChoice(m: Member, asked: unknown, kind: string, ch: any): MeetAccess {
+  if (asked !== undefined && asked !== null && asked !== "" && !isAccess(asked)) throw err("Choose who can join: Open, Organisation, Private or Highly confidential.");
+  const access = isAccess(asked) ? asked : defaultAccess(kind);
+  if (!isEmp(m) && access !== "private" && access !== "confidential") throw err("Meetings you start are for the people in the conversation: choose Private or Highly confidential.", 403);
+  if (access === "confidential" && ch && ch.kind !== "dm" && !ch.private) throw err("A Highly confidential meeting can't be held in an open channel, because any colleague can join an open channel. Use a private conversation, or invite people by email.");
+  return access;
 }
 
 // ------------------------------------------------------------------ Kayak AI: summaries and translation
@@ -651,7 +724,7 @@ ws.post("/channels/:id/summary", async (c) => {
 ws.get("/meetings/:id/minutes", async (c) => {
   const m = me(c);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(c.req.param("id")).first();
-  if (!mt || !(await mayJoin(c.env, m, mt))) throw err("Meeting not found.", 404);
+  if (!mt || !(await mayOpen(c, mt))) throw err("Meeting not found.", 404);
   const mi = await c.env.DB.prepare("SELECT summary, created_at FROM minutes WHERE meeting_id = ?").bind(mt.id).first();
   return c.json({ title: mt.title, minutes: mi });
 });
@@ -762,13 +835,14 @@ ws.get("/planner", async (c) => {
   const [todos, tasks, meetings] = await D.batch([
     D.prepare("SELECT t.id, t.text title, t.kind, t.due, t.priority, t.done, ch.name channel FROM todos t LEFT JOIN channels ch ON ch.id = t.channel_id WHERE t.member_id = ? AND t.due IS NOT NULL AND t.done = 0").bind(m.id),
     D.prepare("SELECT t.id, t.title, t.due, t.priority, t.status, ch.name channel, ch.id channel_id FROM tasks t JOIN channels ch ON ch.id = t.channel_id WHERE t.assignee = ? AND t.due IS NOT NULL AND t.status != 'done' AND t.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)").bind(m.id, m.id),
-    D.prepare(`SELECT m2.id, m2.title, m2.kind, substr(m2.starts_at,1,10) due, m2.starts_at, ch.name channel FROM meetings m2 LEFT JOIN channels ch ON ch.id = m2.channel_id
+    D.prepare(`SELECT m2.id, m2.title, m2.kind, m2.access, m2.invitees, m2.host_email, m2.channel_id, substr(m2.starts_at,1,10) due, m2.starts_at, ch.name channel FROM meetings m2 LEFT JOIN channels ch ON ch.id = m2.channel_id
       WHERE m2.status = 'scheduled' AND m2.parent_id IS NULL AND m2.starts_at IS NOT NULL AND substr(m2.starts_at,1,10) <= ? AND m2.kind != 'call' AND (m2.host_email = ? OR EXISTS (SELECT 1 FROM json_each(COALESCE(m2.invitees, '[]')) WHERE value = ?) OR m2.channel_id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))`).bind(soon, m.email, m.email, m.id),
   ]);
+  const open = await joinable(c.env, m, meetings.results);
   const items = [
     ...todos.results.map((t: any) => ({ type: t.kind, id: t.id, title: t.title, due: t.due, priority: t.priority, done: !!t.done, channel: t.channel })),
     ...tasks.results.map((t: any) => ({ type: "task", id: t.id, title: t.title, due: t.due, priority: t.priority, channel: t.channel, channel_id: t.channel_id })),
-    ...meetings.results.map((t: any) => ({ type: "meeting", id: t.id, title: t.title, due: t.due, startsAt: t.starts_at, channel: t.channel })),
+    ...meetings.results.filter((t: any) => open.has(t.id)).map((t: any) => ({ type: "meeting", id: t.id, title: t.title, due: t.due, startsAt: t.starts_at, channel: t.channel })),
     ...(await syncMember(c.env, m).catch(() => [])).filter((e) => e.start.slice(0, 10) <= soon && e.end >= new Date().toISOString()).map((e) => ({ type: "calendar", id: e.id, title: e.title, due: e.start.slice(0, 10), startsAt: e.allDay ? null : e.start, link: e.link, provider: e.provider })),
   ].sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
   return c.json({ items, today: new Date().toISOString().slice(0, 10) });

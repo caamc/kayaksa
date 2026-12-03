@@ -1,0 +1,100 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+(setup) no part had filled when the browser was killed, and checkpoints had gone up
+(setup) nothing had reached the server until then
+MP# from a page that named no type is recorded as the MP# it is, with a note that its stored name says otherwise
+a browser that says WebM and sends MP# is refused at the first checkpoint
+a checkpoint can't be written from another meeting
+a checkpoint for a closed recording is refused as closed
+a checkpoint is accepted and the server says how far its copy reaches
+a checkpoint that arrived damaged (wrong checksum) is refused
+a checkpoint that would leave a gap is refused, with where to carry on from
+a checkpoint whose bytes changed in storage is left out, and so is everything after it: the recording is closed with what is good
+a checkpoint without a checksum is refused
+a file that is neither WebM nor MP# is never marked ready
+a guest can't
+a new recording can be started straight away, and the saved one is not touched
+a part that arrived damaged (wrong checksum) is refused
+a part the server refused once was sent again, and every part arrived once, in order
+a recorder type that is neither WebM nor MP# is refused before anything is recorded
+a short recording that never filled a part is saved from its checkpoints, not recorded as empty
+a two-minute recording is saved whole, with its type and checksum
+after the connection drops and returns, the same recording carries on
+all of part # is held as checkpoints before the part itself arrives
+an MP# recording is stored under an .mp# name and recorded as MP#
+an invitation to another meeting does not open this one
+and at the first part, when what it sends is no video at all
+and nothing is started
+and the recording carries on
+and the recording is saved
+and the stored file is an MP# file
+another meeting's host can't look at this recording or close it
+at the limit the recorder stops and the host is told plainly
+checkpoints may not run further ahead than that
+checkpoints of part # are taken while part # is still on its way
+checkpoints went up all the way through
+closed without the browser's last parts, the file is the part, then the two parts built from checkpoints, byte for byte
+closing it again changes nothing
+closing it is written to the audit log, with how much came from checkpoints
+closing the tab: saved, plays to its end, under # seconds lost
+everyone else sees the Recording notice again
+it is saved up to the reload and plays to its end
+it plays in a browser from start to end
+2x it plays in a browser to its end
+it plays to its end, and under # seconds were lost
+it stopped at the limit, no more than two handovers past it
+its parts are # MiB, # MiB and the remainder, and the checksum matches the file
+its parts are exact
+its row says the server closed it
+its row says the server closed it after the host was lost, and that the end may be missing
+many checkpoints of one part are merged into few objects
+no checkpoint is left in storage
+no checkpoint is left in storage afterwards
+no checkpoint is left in storage once the recording is closed
+no checkpoint object is left in storage
+no closed recording has an upload still open in storage
+no recording made here is still open
+no script errors
+nobody can without an invitation or a sign-in
+none of those attempts stored anything
+nothing of it was stored: the recording is recorded as empty
+nothing was lost: the recording is whole and plays to its end
+on a phone the status fits the header
+once uploads work, everything recorded until then is saved and plays
+only the host can ask about a recording or close it
+only the host can send checkpoints
+pressing it explains what to use instead
+2x sent again intact, it is accepted
+starting a recording tells the browser how to send it
+stopped later, it is saved whole: nothing from before, during or after the drop is missing
+2x the #-second recording is saved whole and plays to its end
+the #-second recording, made with the camera off, is saved whole and plays to its end
+the Record button says so
+the Recording notice comes down
+the Recording notice goes away for everyone else
+the host is told each time
+3x the host is told it was saved
+the host is told it was saved, with its length and size
+the host is told what happened to the recording they were making
+the host's page had time to send the end: the recording is whole
+the host's page is told it is not whole
+the next one carries on where the last ended
+the page can ask how a closed recording ended up
+the page can ask what the server holds
+the recording is saved and plays to its end
+the recording is saved, not empty
+the row says the recording is not whole, and why
+the row says what the file is (webm), carries its checksum, and that its end came from checkpoints
+the same checkpoint sent again is harmless
+the saved file is an MP# file, recorded as MP# and stored under an .mp# name
+the saved file is the checkpoints joined in order, byte for byte
+the server holds part #, all of part # as checkpoints, and the start of part #
+the three checkpoints are three small objects beside the recording
+the upload in storage is finished, not left open
+three recordings made one after another in one meeting are three saved files
+what was lost is under # seconds
+what was uploaded as whole parts and the checkpoints after them are joined into one recording
+when a part arrives whole, its checkpoints are deleted
+when uploads work again, what waited goes up and the status returns to “saved to …”
+while recording, the host sees how far it is saved
+while uploads fail the host sees it
+with WebM unavailable the recorder chooses MP#, and the server is told the type the recorder reports

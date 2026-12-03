@@ -1,5 +1,6 @@
 # Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
 (setup) the photo is in storage before the account is closed
+(setup) the two meetings are private, the class a meeting gets by default
 Kayak-team pages (usage, Kayakers, self-test) are refused to clients
 a Kayak employee the client doesn't work with is not in the people list
 a POST from another site is refused
@@ -25,6 +26,7 @@ a message cannot be posted into it
 a message someone else wrote stays as they wrote it
 a private client channel is closed to employees who aren't in it
 a private internal channel is closed too
+an employee who is not in the client channel cannot look up that channel's meeting by its address
 an expired link is refused
 an unrelated employee's profile cannot be opened
 another client is not in the people list
@@ -82,9 +84,12 @@ they are removed from every conversation
 they are signed out everywhere
 what they wrote stays in the shared conversation under “Former participant”
 …and joined with the client's account
+…nor change it or invite themselves
 …nor changed
 …nor its calendar file
 …nor its minutes
+…nor its minutes or calendar file
+…nor join it: the refusal says to ask the host, without the meeting's title or host
 …nor joined with the client's account
 …or answered
 …or inside someone else's

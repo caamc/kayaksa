@@ -1,0 +1,276 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+(setup) a private meeting refuses a colleague who is not invited
+(setup) a private meeting: a member link, a personal guest link and two invited accounts all open it
+(setup) the portal runs beside Meet on the same database; a recording, a transcript and minutes exist for the private meeting; signed-out requests are refused
+Highly confidential: the host and invited staff are given no link, only the hand-over to Meet's sign-in; there is no guest link
+Meet signs the host in, sends them to the room, and lets them in as the host with their own session
+a Highly confidential meeting cannot be put in an open channel; in a private conversation it can
+a breakout room of a Highly confidential meeting refuses links and recording like its parent
+a breakout room takes its parent's class and people: the parent's host and invitees get in, a guest link waits, and its own (wider) settings count for nothing
+a call is a private meeting: the caller is its host and the person called joins
+a client is offered Private and Highly confidential only
+a client of another organisation, signed in: no meeting they could not join is in their meetings list or planner
+a client's meeting stays inside its conversation: private or Highly confidential, never wider [private,confidential,#,#]
+a colleague who is not invited gets a member link to the open and the organisation meeting, and none of their records or invitee lists
+a colleague who is not invited sees the open and the organisation meeting, and nothing of the private or Highly confidential one
+a colleague who is not invited, signed in: no meeting they could not join is in their meetings list or planner
+a colleague who was not called cannot join it, nor can someone signed out
+a guest link, connecting straight to the socket without opening the page: still the waiting room [got waiting]
+a link to a Highly confidential meeting gets a page that says to sign in with the account it was shared with
+a made-up class is refused
+a meeting a client starts in their conversation: they host it, their Kayak contact joins, other colleagues do not
+a meeting scheduled in the portal is private unless it is a webinar (open) or the host chooses; a made-up class is refused
+a meeting started in a conversation is open to that conversation's members
+a meeting's page in the portal shows its class, and its host changes it there [Webinar · Open · scheduled]
+a personal guest link: waits, is admitted, is removed, and then waits again with its old ticket [got waiting welcome waiting]
+a personal link whose email is not on the list gets a page that says to ask the host
+a private meeting leaves no such entries: only Highly confidential meetings are audited answer by answer
+a super admin cannot download its recording, change who can join, or send its invitations
+a super admin opening a private meeting they are not invited to gets no link, no names and nothing that was said
+a super admin who is not invited sees the private and Highly confidential meetings as details only, and the Highly confidential one without its title
+an administrator cannot download its recording, change who can join, or send its invitations
+an administrator opening a private meeting they are not invited to gets no link, no names and nothing that was said
+an administrator who is not invited sees the private and Highly confidential meetings as details only, and the Highly confidential one without its title
+an administrator's page for a Highly confidential meeting they are not invited to: no title, no way in, and a line saying why
+an invited client, signed in: all four of their meetings are listed, each with its class
+an invited client, signed in: no meeting they could not join is in their meetings list or planner
+an invited colleague cannot change the class; one who is not invited cannot see the meeting
+an invited colleague's list has all four
+an invited colleague, signed in: all four of their meetings are listed, each with its class
+an invited colleague, signed in: no meeting they could not join is in their meetings list or planner
+an open meeting lets anyone signed in look it up, but only the people invited see who else was invited; nobody but the host gets the guest link
+an open meeting with its waiting room on: guests (a link, an uninvited colleague, an invited client) wait; members walk in [waiting:guest waiting:guest waiting:guest welcome:member welcome:member]
+choosing Webinar moves the choice to Open
+confidential · a client of another organisation, signed in: details, minutes, calendar file and casting are refused, and the title is not given away
+confidential · a client of another organisation, signed in: refused (# not_invited), told what to do, with no title or host in the answer [got # not_invited]
+confidential · a client of another organisation, signed in: the # other meeting routes refuse them the same way
+confidential · a client of another organisation, signed in: the connection is refused (#) [got #]
+confidential · a colleague who is not invited, signed in: details, minutes, calendar file and casting are refused, and the title is not given away
+confidential · a colleague who is not invited, signed in: refused (# not_invited), told what to do, with no title or host in the answer [got # not_invited]
+confidential · a colleague who is not invited, signed in: the # other meeting routes refuse them the same way
+confidential · a colleague who is not invited, signed in: the connection is refused (#) [got #]
+confidential · a host link: refused (# account), told what to do, with no title or host in the answer [got # account]
+confidential · a host link: the # other meeting routes refuse them the same way
+confidential · a host link: the connection is refused (#) [got #]
+confidential · a member link for a colleague who is not invited: refused (# account), told what to do, with no title or host in the answer [got # account]
+confidential · a member link for a colleague who is not invited: the # other meeting routes refuse them the same way
+confidential · a member link for a colleague who is not invited: the connection is refused (#) [got #]
+confidential · a member link for an invited colleague: refused (# account), told what to do, with no title or host in the answer [got # account]
+confidential · a member link for an invited colleague: the # other meeting routes refuse them the same way
+confidential · a member link for an invited colleague: the connection is refused (#) [got #]
+confidential · a personal guest link, its email not on the list: refused (# account), told what to do, with no title or host in the answer [got # account]
+confidential · a personal guest link, its email not on the list: the # other meeting routes refuse them the same way
+confidential · a personal guest link, its email not on the list: the connection is refused (#) [got #]
+confidential · a personal guest link, its email on the invitee list: refused (# account), told what to do, with no title or host in the answer [got # account]
+confidential · a personal guest link, its email on the invitee list: the # other meeting routes refuse them the same way
+confidential · a personal guest link, its email on the invitee list: the connection is refused (#) [got #]
+confidential · an invited client, signed in: details, minutes and calendar file are theirs to open [# # # -]
+confidential · an invited client, signed in: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+confidential · an invited client, signed in: straight in as guest [got welcome guest]
+confidential · an invited client, signed in: the # other meeting routes follow the same answer
+confidential · an invited colleague, signed in: details, minutes and calendar file are theirs to open; casting to a screen is refused for this class [# # # #]
+confidential · an invited colleague, signed in: may join as member, as the waiting-room setting decides [got # member wait=false]
+confidential · an invited colleague, signed in: straight in as member [got welcome member]
+confidential · an invited colleague, signed in: the # other meeting routes follow the same answer
+confidential · nobody: no session and no link: refused (# signin), told what to do, with no title or host in the answer [got # signin]
+confidential · nobody: no session and no link: the # other meeting routes refuse them the same way
+confidential · nobody: no session and no link: the connection is refused (#) [got #]
+confidential · the generic guest link (no email): refused (# account), told what to do, with no title or host in the answer [got # account]
+confidential · the generic guest link (no email): the # other meeting routes refuse them the same way
+confidential · the generic guest link (no email): the connection is refused (#) [got #]
+confidential · the host, signed in: details, minutes and calendar file are theirs to open; casting to a screen is refused for this class [# # # #]
+confidential · the host, signed in: may join as host, directly [got # host wait=false]
+confidential · the host, signed in: straight in as host [got welcome host]
+confidential · the host, signed in: the # other meeting routes follow the same answer
+confidential: (setup) the host is in, the room knows its class, and its waiting room is off
+defaults: a meeting and a client meeting are private, a webinar open, a town hall for the organisation; the host's own choice wins; a made-up class is refused [private,private,open,org,private,#]
+each look at the Highly confidential meeting in the portal is audited, allowed or refused, without its title
+every access decision is audited with its outcome and reason
+in a Highly confidential meeting the host sees the class before joining and in the room, and Record explains why it is off
+in the room, switching captions or the recording notice on is refused and explained
+no recording was started
+no script errors
+nothing is written to a transcript
+once the host admits them they are in, as a guest, with a rejoin ticket
+once the meeting is live the class cannot be changed
+only the host can change who is invited
+open · a client of another organisation, signed in: details, minutes and calendar file are theirs to open [# # # -]
+open · a client of another organisation, signed in: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+open · a client of another organisation, signed in: straight in as guest [got welcome guest]
+open · a client of another organisation, signed in: the # other meeting routes follow the same answer
+open · a colleague who is not invited, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+open · a colleague who is not invited, signed in: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+open · a colleague who is not invited, signed in: straight in as guest [got welcome guest]
+open · a colleague who is not invited, signed in: the # other meeting routes follow the same answer
+open · a host link: may join as host, directly [got # host wait=false]
+open · a host link: straight in as host [got welcome host]
+open · a host link: the # other meeting routes follow the same answer
+open · a member link for a colleague who is not invited: may join as member, directly [got # member wait=false]
+open · a member link for a colleague who is not invited: straight in as member [got welcome member]
+open · a member link for a colleague who is not invited: the # other meeting routes follow the same answer
+open · a member link for an invited colleague: may join as member, directly [got # member wait=false]
+open · a member link for an invited colleague: straight in as member [got welcome member]
+open · a member link for an invited colleague: the # other meeting routes follow the same answer
+open · a personal guest link, its email not on the list: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+open · a personal guest link, its email not on the list: straight in as guest [got welcome guest]
+open · a personal guest link, its email not on the list: the # other meeting routes follow the same answer
+open · a personal guest link, its email on the invitee list: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+open · a personal guest link, its email on the invitee list: straight in as guest [got welcome guest]
+open · a personal guest link, its email on the invitee list: the # other meeting routes follow the same answer
+open · an invited client, signed in: details, minutes and calendar file are theirs to open [# # # -]
+open · an invited client, signed in: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+open · an invited client, signed in: straight in as guest [got welcome guest]
+open · an invited client, signed in: the # other meeting routes follow the same answer
+open · an invited colleague, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+open · an invited colleague, signed in: may join as member, as the waiting-room setting decides [got # member wait=false]
+open · an invited colleague, signed in: straight in as member [got welcome member]
+open · an invited colleague, signed in: the # other meeting routes follow the same answer
+open · nobody: no session and no link: refused (# signin), told what to do, with no title or host in the answer [got # signin]
+open · nobody: no session and no link: the # other meeting routes refuse them the same way
+open · nobody: no session and no link: the connection is refused (#) [got #]
+open · the generic guest link (no email): may join as guest, as the waiting-room setting decides [got # guest wait=false]
+open · the generic guest link (no email): straight in as guest [got welcome guest]
+open · the generic guest link (no email): the # other meeting routes follow the same answer
+open · the host, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+open · the host, signed in: may join as host, directly [got # host wait=false]
+open · the host, signed in: straight in as host [got welcome host]
+open · the host, signed in: the # other meeting routes follow the same answer
+open: (setup) the host is in, the room knows its class, and its waiting room is off
+open: an invited colleague is given a member link (no guest link), and Meet accepts it
+open: the host is given a host link, good for # hours, and a guest link to share
+open: …and Meet accepts it as the host
+org · a client of another organisation, signed in: details, minutes, calendar file and casting are refused, and the title is not given away
+org · a client of another organisation, signed in: refused (# not_invited), told what to do, with no title or host in the answer [got # not_invited]
+org · a client of another organisation, signed in: the # other meeting routes refuse them the same way
+org · a client of another organisation, signed in: the connection is refused (#) [got #]
+org · a colleague who is not invited, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+org · a colleague who is not invited, signed in: may join as member, directly [got # member wait=false]
+org · a colleague who is not invited, signed in: straight in as member [got welcome member]
+org · a colleague who is not invited, signed in: the # other meeting routes follow the same answer
+org · a host link: may join as host, directly [got # host wait=false]
+org · a host link: straight in as host [got welcome host]
+org · a host link: the # other meeting routes follow the same answer
+org · a member link for a colleague who is not invited: may join as member, directly [got # member wait=false]
+org · a member link for a colleague who is not invited: straight in as member [got welcome member]
+org · a member link for a colleague who is not invited: the # other meeting routes follow the same answer
+org · a member link for an invited colleague: may join as member, directly [got # member wait=false]
+org · a member link for an invited colleague: straight in as member [got welcome member]
+org · a member link for an invited colleague: the # other meeting routes follow the same answer
+org · a personal guest link, its email not on the list: held in the waiting room although the switch is off [got waiting guest]
+org · a personal guest link, its email not on the list: may join as guest, waiting for the host [got # guest wait=true]
+org · a personal guest link, its email not on the list: the # other meeting routes follow the same answer
+org · a personal guest link, its email on the invitee list: held in the waiting room although the switch is off [got waiting guest]
+org · a personal guest link, its email on the invitee list: may join as guest, waiting for the host [got # guest wait=true]
+org · a personal guest link, its email on the invitee list: the # other meeting routes follow the same answer
+org · an invited client, signed in: details, minutes and calendar file are theirs to open [# # # -]
+org · an invited client, signed in: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+org · an invited client, signed in: straight in as guest [got welcome guest]
+org · an invited client, signed in: the # other meeting routes follow the same answer
+org · an invited colleague, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+org · an invited colleague, signed in: may join as member, as the waiting-room setting decides [got # member wait=false]
+org · an invited colleague, signed in: straight in as member [got welcome member]
+org · an invited colleague, signed in: the # other meeting routes follow the same answer
+org · nobody: no session and no link: refused (# signin), told what to do, with no title or host in the answer [got # signin]
+org · nobody: no session and no link: the # other meeting routes refuse them the same way
+org · nobody: no session and no link: the connection is refused (#) [got #]
+org · the generic guest link (no email): held in the waiting room although the switch is off [got waiting guest]
+org · the generic guest link (no email): may join as guest, waiting for the host [got # guest wait=true]
+org · the generic guest link (no email): the # other meeting routes follow the same answer
+org · the host, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+org · the host, signed in: may join as host, directly [got # host wait=false]
+org · the host, signed in: straight in as host [got welcome host]
+org · the host, signed in: the # other meeting routes follow the same answer
+org: (setup) the host is in, the room knows its class, and its waiting room is off
+org: an invited colleague is given a member link (no guest link), and Meet accepts it
+org: the host is given a host link, good for # hours, and a guest link to share
+org: …and Meet accepts it as the host
+other staff cannot cancel a meeting or send its invitations
+private · a client of another organisation, signed in: details, minutes, calendar file and casting are refused, and the title is not given away
+private · a client of another organisation, signed in: refused (# not_invited), told what to do, with no title or host in the answer [got # not_invited]
+private · a client of another organisation, signed in: the # other meeting routes refuse them the same way
+private · a client of another organisation, signed in: the connection is refused (#) [got #]
+private · a colleague who is not invited, signed in: details, minutes, calendar file and casting are refused, and the title is not given away
+private · a colleague who is not invited, signed in: refused (# not_invited), told what to do, with no title or host in the answer [got # not_invited]
+private · a colleague who is not invited, signed in: the # other meeting routes refuse them the same way
+private · a colleague who is not invited, signed in: the connection is refused (#) [got #]
+private · a host link: may join as host, directly [got # host wait=false]
+private · a host link: straight in as host [got welcome host]
+private · a host link: the # other meeting routes follow the same answer
+private · a member link for a colleague who is not invited: refused (# uninvited), told what to do, with no title or host in the answer [got # uninvited]
+private · a member link for a colleague who is not invited: the # other meeting routes refuse them the same way
+private · a member link for a colleague who is not invited: the connection is refused (#) [got #]
+private · a member link for an invited colleague: may join as member, directly [got # member wait=false]
+private · a member link for an invited colleague: straight in as member [got welcome member]
+private · a member link for an invited colleague: the # other meeting routes follow the same answer
+private · a personal guest link, its email not on the list: refused (# uninvited), told what to do, with no title or host in the answer [got # uninvited]
+private · a personal guest link, its email not on the list: the # other meeting routes refuse them the same way
+private · a personal guest link, its email not on the list: the connection is refused (#) [got #]
+private · a personal guest link, its email on the invitee list: held in the waiting room although the switch is off [got waiting guest]
+private · a personal guest link, its email on the invitee list: may join as guest, waiting for the host [got # guest wait=true]
+private · a personal guest link, its email on the invitee list: the # other meeting routes follow the same answer
+private · an invited client, signed in: details, minutes and calendar file are theirs to open [# # # -]
+private · an invited client, signed in: may join as guest, as the waiting-room setting decides [got # guest wait=false]
+private · an invited client, signed in: straight in as guest [got welcome guest]
+private · an invited client, signed in: the # other meeting routes follow the same answer
+private · an invited colleague, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+private · an invited colleague, signed in: may join as member, as the waiting-room setting decides [got # member wait=false]
+private · an invited colleague, signed in: straight in as member [got welcome member]
+private · an invited colleague, signed in: the # other meeting routes follow the same answer
+private · nobody: no session and no link: refused (# signin), told what to do, with no title or host in the answer [got # signin]
+private · nobody: no session and no link: the # other meeting routes refuse them the same way
+private · nobody: no session and no link: the connection is refused (#) [got #]
+private · the generic guest link (no email): held in the waiting room although the switch is off [got waiting guest]
+private · the generic guest link (no email): may join as guest, waiting for the host [got # guest wait=true]
+private · the generic guest link (no email): the # other meeting routes follow the same answer
+private · the host, signed in: details, minutes and calendar file are theirs to open; they can cast it to a screen [# # # #]
+private · the host, signed in: may join as host, directly [got # host wait=false]
+private · the host, signed in: straight in as host [got welcome host]
+private · the host, signed in: the # other meeting routes follow the same answer
+private: (setup) the host is in, the room knows its class, and its waiting room is off
+private: an invited colleague is given a member link (no guest link), and Meet accepts it
+private: the host is given a host link, good for # hours, and a guest link to share
+private: …and Meet accepts it as the host
+scheduling in the portal offers the four classes, one line of explanation each, Private chosen [open:true,org:true,private*:true,confidential:true]
+scheduling in the workspace offers Open, Organisation, Private and Highly confidential, one line of explanation each, Private chosen
+someone invited cannot change the class; someone else is told nothing
+someone the host admitted comes straight back after a dropped connection [got welcome]
+someone the host removed waits again, whatever ticket they hold [got waiting]
+someone who leaves the conversation can no longer join its meeting or see it listed
+the account taken off the list is refused; the one left on it is not
+the change is audited, from what to what
+the change is in the audit log
+the colleague just invited can join, and the meeting appears in their list
+the hand-over issues a one-time ticket and carries the room to open
+the host and an invited colleague see the transcript, minutes and recordings
+the host changes the list: Ria and the outside guest come off, Dev goes on
+the host is refused recording, transcription and minutes by the server, with the reason
+the host makes it an Organisation meeting: the colleague now joins, a client of another organisation still does not
+the host makes it an Organisation meeting: the other colleague now gets a member link, and the change is audited
+the host of a private meeting has a guest link to share; a Highly confidential meeting has none
+the host sees them waiting and decides
+the host's list has all four of their meetings
+the host, signed in: all four of their meetings are listed, each with its class
+the host, signed in: no meeting they could not join is in their meetings list or planner
+the join page is told the class, and that Kayak AI is off for this meeting
+the join page of a private meeting says so to a guest, and offers "Ask to join" [Private meeting. The host lets each guest in. / Ask to join]
+the list names each meeting's class and does not carry the invitee list
+the meeting is saved with the class chosen, and the list shows it
+the member link and the personal guest link are refused from that moment, and say to ask the host
+the recording downloads for the host and the invited colleague, and for nobody else [#:# #:# #:# #:#]
+the title of a Highly confidential meeting is kept out of the portal's audit log
+while the meeting is live the class cannot be changed
+…and for the Highly confidential meeting a super admin is not even given the title
+…and for the Highly confidential meeting an administrator is not even given the title
+…and for the private and the Highly confidential meeting: not found, with nothing given away
+…and no audit entry carries the meeting's title
+…and nothing it sends from the waiting room lets it in or reaches the meeting
+…and to nobody else: not another client, not a colleague outside the conversation
+…connecting again: still the waiting room [got waiting]
+…for the live connection too
+2x …only the title, host, time and counts
+…sending its own claims and meeting headers: still the waiting room [got waiting]
+…where the conversation's members are its invited people, and nobody else
+…with a made-up rejoin ticket: still the waiting room [got waiting]
+…with no invitee list and no link in the administrator's list
+…with no invitee list and no link in the super admin's list
+…with the address changed (the host's name, screen=#, role=host, w=#, lobby=#): still the waiting room [got waiting]

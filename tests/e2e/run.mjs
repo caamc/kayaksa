@@ -45,11 +45,13 @@ const SUITES = [
   ["meet-games", "the table games against Kayak AI"],
   ["meet-qc-captions", "a piece of speech is written to the transcript once: retries, replays, restarts, order, the readers"],
   ["meet-qc-recording", "recordings are saved: long ones, on ending the meeting, when the host's tab goes"],
+  ["meet-qc-recording-recovery", "recordings survive a killed browser, failed uploads and a full browser; played back; WebM and MP4"],
   ["meet-qc-room", "reconnecting, removal, Q&A privacy, captions and the transcript, floods, error screens, phones"],
   ["meet-qc-connections", "stuck media connections: restart, rebuild, relay, giving up, offline and online, sound only"],
   ["meet-qc-privacy", "what one client can see of another; downloading and erasing your own data"],
   ["meet-qc-signin", "wrong sign-in codes: growing waits, known browsers, the emailed link, no lock-out, no flooding"],
   ["meet-qc-workspace", "live updates, archived conversations, links, translation, changing a meeting, calls, sign-in"],
+  ["meet-qc-access", "who may join each class of meeting, by account and by link; the waiting room; the staff portal"],
   ["meet-qc-tour", "every screen on a computer and a phone: fits, named controls, no missing files, honest claims"],
 ];
 
@@ -120,9 +122,9 @@ console.log("Preparing a fresh local database…");
 const applied = d1("migrations", "apply", "kayaksa-meet");
 const count = new Set(applied.match(/\b\d{4}_[\w-]+\.sql(?=\s*│\s*✅)/g) || []).size; // wrangler repeats the table as it goes
 writeFileSync(join(RUN, "seed.sql"), `
-INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at) VALUES
- ('abc-defg-hjk', 'Client review', 'client', 'anuj@kayaksa.com', 'Anuj Agarwal', NULL, 30, 1, '[]', 'scheduled', 'seed', '${new Date().toISOString()}'),
- ('tow-nhal-lxx', 'Town hall', 'townhall', 'anuj@kayaksa.com', 'Anuj Agarwal', NULL, 60, 1, '[]', 'scheduled', 'seed', '${new Date().toISOString()}');
+INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at, access) VALUES
+ ('abc-defg-hjk', 'Client review', 'client', 'anuj@kayaksa.com', 'Anuj Agarwal', NULL, 30, 1, '[]', 'scheduled', 'seed', '${new Date().toISOString()}', 'open'),
+ ('tow-nhal-lxx', 'Town hall', 'townhall', 'anuj@kayaksa.com', 'Anuj Agarwal', NULL, 60, 1, '[]', 'scheduled', 'seed', '${new Date().toISOString()}', 'open');
 `);
 d1("execute", "kayaksa-meet", "--file", join(RUN, "seed.sql"));
 console.log(`  ${count} migrations applied; 2 meetings seeded.`);
