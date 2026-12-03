@@ -39,8 +39,6 @@ async function saved(rec, what) {
 /** Browsers that a scenario will kill, kept here so that one it never got to kill does not stay behind. */
 const owned = [];
 const mine = async () => { const o = await ownBrowser(); owned.push(o); return o; };
-/** Pages that must outlive a scenario that goes wrong (the two-minute recording, until its own turn). */
-const keep = new Set();
 /**
  * One scenario. An error that escapes it (a page that never showed something, a browser that went away) is
  * reported as a failed check, what it left open is closed, and the scenarios after it still run.
@@ -50,17 +48,11 @@ async function scenario(title, run) {
   try { await run(); }
   catch (e) {
     ok(false, `${title}: the scenario ran to its end (stopped by: ${String(e?.message || e).split("\n")[0].slice(0, 200)})`);
-    for (const c of browser.contexts()) if (!keep.has(c)) await c.close().catch(() => {});
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
   for (const o of owned.splice(0)) await o.kill();
 }
 
-// A two-minute recording runs in its own meeting while the checks on the recording API are made.
-const longRoom = newMeeting("meeting", 0, "QC two minutes");
-const long = await recordingHost(browser, longRoom, { scene: "busy", errs });
-const longId = await startRec(long);
-const longStarted = Date.now();
-keep.add(long.context());
 
 // ---------------------------------------------------------------- the recording API
 await scenario("Checkpoints: the part still being filled is kept safe as it grows", async () => {
@@ -189,8 +181,14 @@ await scenario("Who may use the new routes", async () => {
 
 // ---------------------------------------------------------------- in a browser, as a host uses it
 await scenario("A two-minute recording (active video), stopped normally", async () => {
-  keep.clear(); // from here on this scenario owns the page: if it goes wrong, the page is closed with it
-  await sleep(Math.max(0, 120_000 - (Date.now() - longStarted)));
+  // Nothing else runs during these two minutes. (It used to run beside the API checks above, to save time. Those
+  // read the local database through its command-line tool, and now and then the local database then refused
+  // the worker a read: one checkpoint was answered 500, and sent again a second later. The page did the right
+  // thing, but this scenario checks that every upload was accepted at once, which only holds when it runs alone.)
+  const longRoom = newMeeting("meeting", 0, "QC two minutes");
+  const long = await recordingHost(browser, longRoom, { scene: "busy", errs });
+  const longId = await startRec(long);
+  await sleep(120_000);
   const status = await long.textContent("#recstat");
   const length = await recordedMs(long);
   const said = await stopRec(long);
