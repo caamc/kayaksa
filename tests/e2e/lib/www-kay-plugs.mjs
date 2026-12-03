@@ -51,7 +51,7 @@ export async function kayPlugChecks({ page, BASE, check }) {
   const KEY = `standin-www-key-${randomBytes(12).toString("hex")}`, MODEL = "kayak-standin-1", at = new Date().toISOString();
   const ANSWER = "Kayak starts a vendor risk review with a two-page scoping note: the vendors in scope, the risk tiers and the evidence each tier needs.";
   ai.set({ key: KEY });
-  sql(`INSERT INTO ai_plugs (kind, sealed, url, model, set_at) VALUES ('compatible', ${q(await P.sealPlug("compatible", KEY, shared))}, ${q(ai.url)}, ${q(MODEL)}, ${q(at)});
+  sql(`INSERT INTO ai_plugs (kind, sealed, url, model, set_at) VALUES ('compatible', ${q(await P.sealPlug("compatible", KEY, shared, ai.url))}, ${q(ai.url)}, ${q(MODEL)}, ${q(at)});
        INSERT INTO ai_routes (use_id, plug, model, set_at) VALUES ('www.kay.chat', 'compatible', ${q(MODEL)}, ${q(at)});
        INSERT INTO kay_teach (id, kind, topic, question, answer, status, updated_at) VALUES ('teach-1', 'qa', 'managed-services', 'How does Kayak scope a vendor risk review?', ${q(ANSWER)}, 'approved', ${q(at)});
        INSERT INTO kay_teach (id, kind, topic, question, answer, status, updated_at) VALUES ('teach-2', 'qa', 'managed-services', '', '', 'retired', ${q(at)});`);
@@ -71,8 +71,19 @@ export async function kayPlugChecks({ page, BASE, check }) {
   check(uses[0].uses === 1 && uses[1].uses === 0 && status?.ok_via === "choice", `${SIM} the website counts the use and records that the chosen connection worked`);
   check(/"anthropic":false/.test(report) && !report.includes(KEY) && !c1.raw.includes(KEY), `${SIM} the website reports which deployment keys it holds as yes or no, and no key appears in the report or the answer`);
 
+  // The key is sealed together with its address. With only the address changed in the database (the sealed
+  // text left as it was), the website must not send the key to the new address: it runs as deployed.
+  const other = await standIn();
+  other.set({ key: KEY });
+  sql(`UPDATE ai_plugs SET url = ${q(other.url)} WHERE kind = 'compatible'`);
+  const cMoved = await chat("How do you scope a vendor risk review?");
+  check(cMoved.status === 503 && other.seen.length === 0 && (await health()).kay === false, `${SIM} with only the address changed in the website's database, the saved key is not sent there, and Kay runs as deployed (not connected here)`);
+  sql(`UPDATE ai_plugs SET url = ${q(ai.url)} WHERE kind = 'compatible'`);
+  await other.close();
+  check((await health()).kay === true, `${SIM} with the address put back, the saved key opens again`);
+
   // A copy sealed with a different secret cannot be opened: the website ignores it and runs as deployed.
-  sql(`UPDATE ai_plugs SET sealed = ${q(await P.sealPlug("compatible", KEY, "some-other-secret-that-is-long-enough"))} WHERE kind = 'compatible'`);
+  sql(`UPDATE ai_plugs SET sealed = ${q(await P.sealPlug("compatible", KEY, "some-other-secret-that-is-long-enough", ai.url))} WHERE kind = 'compatible'`);
   const n = ai.seen.length;
   const c3 = await chat("How do you scope a vendor risk review?");
   check(c3.status === 503 && ai.seen.length === n && (await health()).kay === false, `${SIM} a copy sealed with a different secret is ignored, and Kay runs as deployed (not connected here)`);

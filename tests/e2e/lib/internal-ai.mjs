@@ -127,6 +127,20 @@ export async function aiChecks({ browser, page, employee, BASE, OUT, EMAIL, chec
   const t2 = await (await post(page, "/api/settings/ai/plugs/compatible/test")).json();
   check(t2.ok === true && ai.seen.at(-1).auth === `Bearer ${K2}` && s4.website.inStep === true, `${SIM} the replaced key is the one used from then on, on the website's copy too`);
 
+  // ------------------------------------------------------------------ a saved key stays with its address
+  // A second server stands in for an address the key was never saved for. Changing the address while
+  // keeping the saved key would send that key there on the next call, so the server must ask for the key again.
+  const other = await standIn();
+  other.set({ key: K2 });
+  const mv = await post(page, "/api/settings/ai/plugs/compatible", { key: "", url: other.url, model: MODEL });
+  await post(page, "/api/settings/ai/plugs/compatible/test");
+  const sKept = await settings(), pKept = sKept.plugs.find((p) => p.kind === "compatible");
+  check(mv.status() === 400 && other.seen.length === 0 && pKept.set.url === ai.url && pKept.set.readable === true && sKept.website.inStep === true, `${SIM} the address of a saved connection cannot be changed without pasting the key again, so the saved key is never sent to a new address`);
+  const mm = await post(page, "/api/settings/ai/plugs/compatible", { key: "", url: `${ai.url}/`, model: MODEL });
+  const tKept = await (await post(page, "/api/settings/ai/plugs/compatible/test")).json();
+  check(mm.ok() && tKept.ok === true && ai.seen.at(-1).auth === `Bearer ${K2}` && other.seen.length === 0, `${SIM} with the address unchanged, the connection can be saved again without the key and still works`);
+  await other.close();
+
   // ------------------------------------------------------------------ Train Kayak AI
   // The assistant is served by the stand-in from here on, so the instructions it is given can be read.
   await post(page, "/api/settings/ai/uses/internal.assistant", { plug: "compatible", model: MODEL });

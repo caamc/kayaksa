@@ -122,14 +122,40 @@ export const NO_PLUGS: PlugState = { keys: {}, routes: {}, problem: "" };
 /** The sealing secret for plugs, kept apart from whatever else the shared secret protects. */
 export const plugSecret = (shared: string) => `kayak-ai-plugs.v1|${shared}`;
 export const sealable = (shared: string | undefined): shared is string => !!shared && shared.length >= 16;
-export async function sealPlug(kind: PlugKind, key: string, shared: string): Promise<string> {
-  return seal(JSON.stringify({ k: kind, key }), plugSecret(shared));
+/**
+ * Seals a key for one connection and, where the connection has an address of Kayak's choosing (a
+ * self-hosted model, the language engine), for that address. The key is only ever sent to the address
+ * it was saved for: changing the address beside it makes the key unreadable instead of sending it to
+ * the new place. Providers whose address is fixed in the code are sealed with no address.
+ */
+export async function sealPlug(kind: PlugKind, key: string, shared: string, url = ""): Promise<string> {
+  return seal(JSON.stringify({ k: kind, key, u: url }), plugSecret(shared));
 }
-export async function openPlug(kind: PlugKind, sealed: string, shared: string): Promise<string> {
+export async function openPlug(kind: PlugKind, sealed: string, shared: string, url = ""): Promise<string> {
   const j = JSON.parse(await unseal(sealed, plugSecret(shared)));
   if (j.k !== kind || typeof j.key !== "string") throw new Error("sealed for a different connection");
+  if (String(j.u || "") !== url) throw new Error("sealed for a different address");
   return j.key;
 }
+
+// ------------------------------------------------------------------ the address of a connection
+const ON_THIS_MACHINE = new Set(["localhost", "127.0.0.1"]);
+/**
+ * Checks an address typed for a self-hosted model or the language engine. It must be https://, with no
+ * user name, password, query or fragment. Plain http:// is accepted only when the portal itself is being
+ * run on this machine (development and tests) AND the address is on this machine too. The request's
+ * scheme alone is not proof of that: the live portal can be reached over http as well.
+ */
+export function plugAddress(raw: unknown, requestUrl: string): { url: string } | { error: string } {
+  let u: URL, at: URL;
+  try { u = new URL(String(raw ?? "").trim().slice(0, 300)); at = new URL(requestUrl); } catch { return { error: "Enter the full address, starting with https://." }; }
+  const local = at.protocol === "http:" && ON_THIS_MACHINE.has(at.hostname) && ON_THIS_MACHINE.has(u.hostname);
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return { error: "The address must start with https://." };
+  if (u.username || u.password || u.search || u.hash) return { error: "The address must not hold a user name, a password, a question mark or a # part. Put the key in the key box." };
+  return { url: (u.origin + u.pathname).replace(/\/+$/, "") };
+}
+/** True when two checked addresses are the same place (the form `plugAddress` returns). */
+export const sameAddress = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
 /** Reads the plugs and choices a site may use. Never throws: on any problem the site runs as deployed. */
 export async function loadPlugs(db: D1Database | undefined, shared: string | undefined): Promise<PlugState> {
@@ -144,8 +170,9 @@ export async function loadPlugs(db: D1Database | undefined, shared: string | und
   if (plugs.length && !sealable(shared)) return { ...state, problem: "The sealing secret is missing, so the saved keys cannot be opened." };
   for (const p of plugs) {
     if (!PLUGS[p.kind as PlugKind]) continue;
-    try { state.keys[p.kind as PlugKind] = { key: await openPlug(p.kind, p.sealed, shared!), url: String(p.url || ""), model: String(p.model || "") }; }
-    catch { state.problem = "A saved key could not be opened (it was sealed with a different secret)."; }
+    // The key opens only for the address stored beside it when it was sealed (see sealPlug).
+    try { state.keys[p.kind as PlugKind] = { key: await openPlug(p.kind, p.sealed, shared!, String(p.url || "")), url: String(p.url || ""), model: String(p.model || "") }; }
+    catch { state.problem = "A saved key could not be opened (it was sealed with a different secret, or for a different address)."; }
   }
   return state;
 }

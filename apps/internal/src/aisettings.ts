@@ -11,7 +11,7 @@ import { readJson, str, rateLimit } from "../../../packages/core/src/http";
 import { completeText, PROVIDERS, ProviderId } from "../../../packages/core/src/ai";
 import {
   AI_USES, USE, USE_GROUPS, PLUGS, PLUG_KINDS, PlugKind, PlugEnv, AiHub, loadPlugs, sealPlug, serving, plugged, hasKey, modelsFor,
-  defaultModel, choiceProblem, fromPresence, presence,
+  defaultModel, choiceProblem, fromPresence, presence, plugAddress, sameAddress,
 } from "../../../packages/core/src/aiplugs";
 import { Env, User } from "./env";
 import { hub, publishToWebsite, websiteInStep } from "./aihub";
@@ -82,32 +82,27 @@ settings.get("/ai", async (c) => {
 
 // ------------------------------------------------------------------ plugs
 const KEY_OK = /^[\x21-\x7e]{8,400}$/; // printable, no spaces
-function address(c: any, raw: unknown): { url: string } | { error: string } {
-  let u: URL;
-  try { u = new URL(str(raw, 300)); } catch { return { error: "Enter the full address, starting with https://." }; }
-  // Plain http is accepted only when the portal itself is being run on a local address (development and tests).
-  const local = new URL(c.req.url).protocol === "http:";
-  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return { error: "The address must start with https://." };
-  if (u.username || u.password || u.search || u.hash) return { error: "The address must not hold a user name, a password, a question mark or a # part. Put the key in the key box." };
-  return { url: (u.origin + u.pathname).replace(/\/+$/, "") };
-}
 
 settings.post("/ai/plugs/:kind", async (c) => {
   const u = c.get("user"), kind = c.req.param("kind") as PlugKind;
   if (!PLUGS[kind]) return c.json({ error: "No such connection." }, 404);
   const b = await readJson<any>(c, 4096);
-  const old = await c.env.DB.prepare("SELECT sealed FROM ai_plugs WHERE kind = ?").bind(kind).first<any>();
+  const old = await c.env.DB.prepare("SELECT sealed, url FROM ai_plugs WHERE kind = ?").bind(kind).first<any>();
   const key = typeof b.key === "string" ? b.key.trim() : "";
-  // The address and model of a saved connection can be changed without pasting the key again; otherwise a key is needed.
+  // The model name of a saved connection can be changed without pasting the key again; otherwise a key is needed.
   if (!key && (!old || !PLUGS[kind].address)) return c.json({ error: "Paste the key." }, 400);
   if (key && !KEY_OK.test(key)) return c.json({ error: "That does not look like a key: it should be 8 to 400 characters with no spaces." }, 400);
   let url = "", model = "";
-  if (PLUGS[kind].address) { const a = address(c, b.url); if ("error" in a) return c.json({ error: a.error }, 400); url = a.url; }
+  if (PLUGS[kind].address) { const a = plugAddress(b.url, c.req.url); if ("error" in a) return c.json({ error: a.error }, 400); url = a.url; }
+  // A saved key belongs to the address it was saved for. Changing the address while keeping the key would
+  // send that key to the new address on the next call, so a new address needs the key pasted again.
+  if (!key && !sameAddress(url, String(old.url || ""))) return c.json({ error: "To change the address, paste the key again. A saved key is only ever sent to the address it was saved for." }, 400);
   if (kind === "compatible") { model = str(b.model, 80); if (!/^[\w.:/@-]{1,80}$/.test(model)) return c.json({ error: "Give the model's name as your server knows it (letters, numbers, . : / @ - only)." }, 400); }
   const at = now();
+  // The key is sealed together with its address (sealPlug), so the two cannot be parted in the database either.
   if (key) await c.env.DB.prepare("INSERT INTO ai_plugs (kind, sealed, url, model, last4, set_at, set_by) VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(kind) DO UPDATE SET sealed = ?2, url = ?3, model = ?4, last4 = ?5, set_at = ?6, set_by = ?7")
-    .bind(kind, await sealPlug(kind, key, c.env.AUTH_ENCRYPTION_KEY), url, model, key.slice(-4), at, u.email).run();
-  else await c.env.DB.prepare("UPDATE ai_plugs SET url = ?, model = ?, set_at = ?, set_by = ? WHERE kind = ?").bind(url, model, at, u.email, kind).run();
+    .bind(kind, await sealPlug(kind, key, c.env.AUTH_ENCRYPTION_KEY, url), url, model, key.slice(-4), at, u.email).run();
+  else await c.env.DB.prepare("UPDATE ai_plugs SET model = ?, set_at = ?, set_by = ? WHERE kind = ?").bind(model, at, u.email, kind).run();
   // The audit entry says what changed and never holds the key or any part of it.
   await audit(c, c.env.DB, u.id, old ? (key ? "settings.ai_key_replaced" : "settings.ai_connection_changed") : "settings.ai_key_added", { connection: kind, ...(url ? { address: new URL(url).host } : {}), ...(model ? { model } : {}) });
   return c.json({ ok: true, website: await publishToWebsite(c.env) });

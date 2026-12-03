@@ -24,8 +24,8 @@ export async function publishToWebsite(env: Env): Promise<string> {
     w.prepare(`DELETE FROM ai_routes WHERE use_id NOT IN (${routes.map(() => "?").join(",") || "''"})`).bind(...routes.map(([id]) => id)),
   ];
   for (const k of kinds) {
-    const p = state.keys[k]!;
-    stmts.push(w.prepare("INSERT INTO ai_plugs (kind, sealed, url, model, set_at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(kind) DO UPDATE SET sealed = ?2, url = ?3, model = ?4, set_at = ?5").bind(k, await sealPlug(k, p.key, env.KAY_VOICE_KEY!), p.url, p.model, at));
+    const p = state.keys[k]!; // sealed again for the website, together with its address (see sealPlug)
+    stmts.push(w.prepare("INSERT INTO ai_plugs (kind, sealed, url, model, set_at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(kind) DO UPDATE SET sealed = ?2, url = ?3, model = ?4, set_at = ?5").bind(k, await sealPlug(k, p.key, env.KAY_VOICE_KEY!, p.url), p.url, p.model, at));
   }
   for (const [id, r] of routes) stmts.push(w.prepare("INSERT INTO ai_routes (use_id, plug, model, set_at) VALUES (?1,?2,?3,?4) ON CONFLICT(use_id) DO UPDATE SET plug = ?2, model = ?3, set_at = ?4").bind(id, r.plug, r.model, at));
   try { await w.batch(stmts); } catch { return "The website's database does not have the AI connections tables yet. Publish the website from the deploy workflow, then press “Send to the website again”."; }

@@ -202,6 +202,53 @@ test("loadPlugs: another site reads its copy with the shared secret, and degrade
   assert.deepEqual(await P.loadPlugs(undefined, shared), P.NO_PLUGS);
 });
 
+// A key saved for a self-hosted model or the language engine is a key for ONE address. If the address
+// beside it could change while the key stayed, the key would be sent to wherever the address now points.
+test("sealing: a key saved with an address opens for that address only", async () => {
+  const secret = "a-shared-secret-of-enough-length-000", HOME = "https://models.kayak.example/v1", ELSEWHERE = "https://elsewhere.example/v1";
+  const sealed = await P.sealPlug("compatible", OWN, secret, HOME);
+  assert.equal(await P.openPlug("compatible", sealed, secret, HOME), OWN);
+  await assert.rejects(P.openPlug("compatible", sealed, secret, ELSEWHERE), /different address/);
+  await assert.rejects(P.openPlug("compatible", sealed, secret, ""), /different address/);
+  // A provider whose address is fixed in the code has none to bind: sealed with no address, opened with none.
+  assert.equal(await P.openPlug("openai", await P.sealPlug("openai", PLUG, secret), secret), PLUG);
+});
+
+test("address: https only; plain http only between a portal and a model that are both on this machine", () => {
+  const PORTAL = "https://internal.kayaksa.com/api/settings/ai/plugs/compatible", LOCAL = "http://127.0.0.1:8702/api/settings/ai/plugs/compatible";
+  assert.deepEqual(P.plugAddress("https://models.kayak.example/v1/", PORTAL), { url: "https://models.kayak.example/v1" });
+  for (const bad of ["", "models.kayak.example/v1", "ftp://models.kayak.example/v1", "https://user:secret@models.kayak.example/v1", "https://models.kayak.example/v1?key=abc", "https://models.kayak.example/v1#x"])
+    assert.ok("error" in P.plugAddress(bad, PORTAL), `refused: ${bad || "(empty)"}`);
+  assert.ok("error" in P.plugAddress("http://models.kayak.example/v1", PORTAL), "plain http is refused on the live portal");
+  // The live portal reached over plain http is still the live portal: the request's scheme alone proves nothing.
+  assert.ok("error" in P.plugAddress("http://models.kayak.example/v1", PORTAL.replace("https:", "http:")), "plain http is refused when the live portal is reached over http");
+  assert.ok("error" in P.plugAddress("http://127.0.0.1:9000/v1", PORTAL.replace("https:", "http:")));
+  assert.ok("error" in P.plugAddress("http://models.kayak.example/v1", LOCAL), "a local portal may not send a key in the clear to another machine");
+  assert.deepEqual(P.plugAddress("http://127.0.0.1:9000/v1", LOCAL), { url: "http://127.0.0.1:9000/v1" });
+  assert.deepEqual(P.plugAddress("http://localhost:9000/v1", LOCAL.replace("127.0.0.1", "localhost")), { url: "http://localhost:9000/v1" });
+  assert.equal(P.sameAddress("https://models.kayak.example/v1", "https://models.kayak.example/v1"), true);
+  assert.equal(P.sameAddress("https://models.kayak.example/v1", "https://models.kayak.example/v2"), false);
+  assert.equal(P.sameAddress("https://models.kayak.example/v1", "https://elsewhere.example/v1"), false);
+});
+
+test("loadPlugs: a key whose address was changed in the database is not used, and the site runs as deployed", async () => {
+  const shared = "the-secret-two-workers-already-share-123", HOME = "https://models.kayak.example/v1";
+  const row = (url) => ({ kind: "compatible", sealed: null, url, model: "kayak-own-1" });
+  const good = row(HOME); good.sealed = await P.sealPlug("compatible", OWN, shared, HOME);
+  const ok = await P.loadPlugs(fakeDb({ plugs: [good], routes: [{ use_id: "www.kay.chat", plug: "compatible", model: "kayak-own-1" }] }), shared);
+  assert.equal(ok.keys.compatible.key, OWN);
+  assert.equal(ok.problem, "");
+
+  // The same sealed text, with only the address column changed (as someone with access to the database alone could do).
+  const moved = { ...good, url: "https://elsewhere.example/v1" };
+  const bad = await P.loadPlugs(fakeDb({ plugs: [moved], routes: [{ use_id: "www.kay.chat", plug: "compatible", model: "kayak-own-1" }] }), shared);
+  assert.deepEqual(bad.keys, {}, "the key is not opened for the new address");
+  assert.match(bad.problem, /could not be opened/);
+  const { ways, notes } = P.decide({ GEMINI_API_KEY: DEPLOYED }, bad, "www.kay.chat");
+  assert.deepEqual(ways.map((w) => w.via), ["deployed"], "the choice that named it falls back to the deployed set-up");
+  assert.match(notes[0], /No key is set/);
+});
+
 test("serving: what the Settings page says about a use, without ever holding a key", () => {
   const env = { ANTHROPIC_API_KEY: DEPLOYED, AI: {} };
   assert.deepEqual(P.serving("internal.assistant", env, P.NO_PLUGS), { by: "anthropic", model: "claude-sonnet-5-5", key: "deployed", via: "deployed", note: "" });
