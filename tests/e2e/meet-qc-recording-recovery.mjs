@@ -345,7 +345,9 @@ console.log("The browser may only hold so much");
   await p.waitForFunction(() => [...document.querySelectorAll(".kt")].some((t) => /Recording saved|NOT saved|could not reach/.test(t.textContent)), null, { timeout: 60000 }).catch(() => {});
   const said = (await toasts(p)).filter((t) => /Recording saved|NOT saved|could not reach/.test(t)).at(-1) || "";
   const rec = recRow(id), x = await saved(rec, "stopped at the limit");
-  ok(rec.size >= CAP && rec.size < CAP + 1.5 * MiB, `it stopped at the limit, not far past it (${(rec.size / MiB).toFixed(2)} MiB held, limit ${CAP / MiB} MiB)`);
+  // The limit is looked at each time the recorder hands over (about 1.2 MiB of this busy video every two
+  // seconds), and stopping the recorder hands over what it still had: so up to two handovers past the limit.
+  ok(rec.size >= CAP && rec.size < CAP + 2.5 * MiB, `it stopped at the limit, no more than two handovers past it (${(rec.size / MiB).toFixed(2)} MiB held, limit ${CAP / MiB} MiB)`);
   ok(rec.status === "ready" && rec.complete === 1 && x.good && x.plays && /Recording saved \(/.test(said), `once uploads work, everything recorded until then is saved and plays (${x.seconds} s of ${(length / 1000).toFixed(1)} s; “${said}”)`);
   await p.context().close();
 }
