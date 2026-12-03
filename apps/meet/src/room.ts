@@ -16,16 +16,20 @@
 //     forgotten in a restart (captions.ts).
 //   - One person cannot flood the room with chat, reactions or questions.
 //   - A recording whose host has gone is closed and kept (recordings.ts).
+//   - Whether someone must wait for the host is decided by the server that checked who they are (the "w"
+//     in their claims), never by anything their browser sends. A Highly confidential meeting is not
+//     recorded or captioned, whoever asks.
 import type { MeetRole } from "../../../packages/core/src/meettoken";
 import { add as addUsage, gate as usageGate, type Metric } from "./usage";
 import { salvage } from "./recordings";
 import { captionReceiptOk, segmentOf, segmentId, segmentName, takeOnce, giveBack, forgetOld, TAKEN_MS } from "./captions";
+import { holdsInLobby } from "../../../packages/core/src/meetaccess";
 
 export interface Env { DB: D1Database; REC: R2Bucket; MEET_SIGNING_KEY?: string; MAX_PEERS?: string; CF_REALTIME_APP_ID?: string; CF_REALTIME_APP_SECRET?: string; USAGE_CYCLE_DAY?: string; REC_SALVAGE_MS?: string }
 interface SfuInfo { s: string; a?: string; v?: string; sc?: string[] }
 interface Peer { id: string; name: string; email?: string; role: MeetRole; mic: boolean; cam: boolean; screen: number; hand: boolean; joinedAt: number; lobby: boolean; br?: string | null; vc?: boolean; av?: boolean; sfu?: SfuInfo | null; u?: { t: number; turn: number; sfu: number }; rk?: string; seen?: number; note?: string; gone?: "removed" | "replaced" }
 interface Breakouts { rooms: { key: string; name: string }[]; assign: Record<string, string>; open: boolean; self: boolean; endsAt: number | null; closingAt: number | null }
-interface RoomState { title: string; kind: string; lobby: boolean; locked: boolean; captions: boolean; recording: string | null; started: string | null; sfu?: boolean; br?: Breakouts | null; recBy?: string | null; recId?: string | null; removed?: string[]; salvageAt?: number | null; capsAt?: number | null }
+interface RoomState { title: string; kind: string; access?: string; lobby: boolean; locked: boolean; captions: boolean; recording: string | null; started: string | null; sfu?: boolean; br?: Breakouts | null; recBy?: string | null; recId?: string | null; removed?: string[]; salvageAt?: number | null; capsAt?: number | null }
 interface Question { id: string; text: string; name: string | null; by: string; at: number; votes: string[]; status: "open" | "live" | "answered" | "dismissed"; answer?: string | null }
 interface Recent { id: string; role: MeetRole; br: string | null; at: number }
 
@@ -150,6 +154,8 @@ export class Room {
       await this.st.storage.put("id", this.meetingId);
       await this.save();
     }
+    // The meeting's class arrives with every connection, from the server that just checked it.
+    if (typeof meeting.access === "string" && this.room.access !== meeting.access) { this.room.access = meeting.access; await this.save(); }
     // A dropped connection coming back: its rejoin ticket names the place it held. The old connection, if
     // the server has not noticed yet that it died, is closed so nobody sees the person twice.
     const prior = await this.resume(u.searchParams.get("rejoin"));
@@ -167,8 +173,10 @@ export class Room {
     const hostHere = this.hosts().length > 0;
     const wasRemoved = !!email && !!this.room.removed?.includes(email) && role !== "host";
     // Guests wait in the lobby when it is on, when the room is locked, or when no host has arrived yet.
-    // Anyone the host removed waits too, whatever their role. Someone already admitted comes straight back.
-    const lobby = wasRemoved || (!prior && role === "guest" && (this.room.lobby || this.room.locked || !hostHere));
+    // Someone the server marked "must wait" (a guest link into a private or organisation meeting) waits
+    // whatever the lobby switch says. Anyone the host removed waits too, whatever their role. Someone
+    // already admitted comes straight back: a rejoin ticket is only ever given to a person who is in.
+    const lobby = holdsInLobby({ role, mustWait: claims.w === true, removed: wasRemoved, readmitted: !!prior, lobbyOn: this.room.lobby, locked: this.room.locked, hostHere });
     if (!lobby && live.length >= this.limit() && role !== "host") {
       this.st.acceptWebSocket(server);
       this.send(server, { t: "full", limit: this.limit(), townhall: this.room.kind === "townhall" });
@@ -299,7 +307,7 @@ export class Room {
         break;
       }
       case "caption": {
-        if (!this.room!.captions) break;
+        if (!this.room!.captions || this.room!.access === "confidential") break;
         const text = String(m.text || "").trim().slice(0, 1000);
         if (!text) break;
         const en = m.en ? String(m.en).trim().slice(0, 2000) : null;
@@ -370,6 +378,9 @@ export class Room {
         if (!isHost) break;
         if (typeof m.locked === "boolean") this.room!.locked = m.locked;
         if (typeof m.lobby === "boolean") this.room!.lobby = m.lobby;
+        // Highly confidential: no captions (so no transcript) and no recording notice, whatever the page asks.
+        const closed = this.room!.access === "confidential";
+        if (closed && (m.captions === true || m.recording)) { this.send(ws, { t: "toast", text: "This meeting is Highly confidential, so it can't be recorded or captioned." }); break; }
         if (typeof m.captions === "boolean") this.room!.captions = m.captions;
         if ("recording" in m) {
           // After Stop the host's own page closes the recording. Should that never arrive (the page went, or

@@ -42,6 +42,7 @@ const ic = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${P[n
 const room = location.pathname.slice(1);
 import { STUDIO_DEFAULT, filterOf as studioFilter, isActive as studioActive, needsMask, drawFrame, constraints as camConstraints } from "./studio-engine.js";
 import { LANGUAGES, READ_IN } from "./langs.js";
+import { accessLabel, accessLine } from "./access.js";
 import * as WD from "./watchdog.js";
 const QS = new URLSearchParams(location.search);
 let token = QS.get("t");
@@ -89,6 +90,9 @@ async function init() {
   catch (e) {
     // Say what is actually in the way, and what to do about it.
     if (e.code === "signin") return signInToJoin();
+    // A meeting no link can open: the person signs in as themselves, then comes straight back here.
+    if (e.code === "account") return signInToJoin("Sign in with the account this meeting was shared with", "An invitation link can't open this meeting. It is for the people it was shared with, each signed in to their own Meet by Kayak account.");
+    if (e.code === "uninvited") return fatal("This invitation no longer opens this meeting.", "You are no longer on this meeting's guest list. Ask the host to invite you again.");
     if (e.code === "not_invited") return fatal("This meeting hasn't been shared with you.", "You're signed in, but the host hasn't invited your account to this meeting. Ask the host to invite you, or open the guest link they sent you.", `<a class="kb primary" href="/app">Back to your workspace</a>`);
     if (e.code === "none" || e.code === "cancelled") return fatal(e.code === "cancelled" ? "This meeting was cancelled." : "We couldn't find this meeting.", e.code === "cancelled" ? "The host cancelled it. Check with them for a new time." : "Check the address with the host: a meeting code looks like abc-defg-hij.", token ? "" : `<a class="kb" href="/app">Open Meet by Kayak</a>`);
     return fatal("We couldn't open this meeting.", e.message);
@@ -99,9 +103,12 @@ async function init() {
   prejoin();
 }
 
-function signInToJoin() {
-  app.innerHTML = `<div class="km-center"><img src="/_shared/logos/MeetByKayak_Logo_Reversed.svg" alt="Meet by Kayak" class="km-logo-big"><h1 style="font:800 1.5rem var(--display);margin:0">Sign in to join this meeting</h1><p class="km-muted">This meeting is for people signed in to Meet by Kayak who were invited to it. If you were sent a guest link, open that link instead.</p><a class="kb primary" href="/login?next=${encodeURIComponent("/" + room)}">Sign in</a></div>`;
+function signInToJoin(title = "Sign in to join this meeting", text = "This meeting is for people signed in to Meet by Kayak who were invited to it. If you were sent a guest link, open that link instead.") {
+  app.innerHTML = `<div class="km-center"><img src="/_shared/logos/MeetByKayak_Logo_Reversed.svg" alt="Meet by Kayak" class="km-logo-big"><h1 style="font:800 1.5rem var(--display);margin:0">${esc(title)}</h1><p class="km-muted">${esc(text)}</p><a class="kb primary" href="/login?next=${encodeURIComponent("/" + room)}">Sign in</a></div>`;
 }
+// Highly confidential meetings: the server refuses recording, captions and minutes; the page says so first.
+const closedMeeting = () => S.info?.access === "confidential";
+const CLOSED_NOTE = "This meeting is Highly confidential, so it is not recorded, captioned or transcribed, and no minutes are written.";
 
 // ---------------------------------------------------------------- Windows / Mac app
 // Tells the desktop app what is happening (taskbar buttons, tray, mini window, no sleep during calls)
@@ -176,6 +183,7 @@ async function prejoin() {
       <span class="pill" style="justify-self:start">${isClient ? "Client meeting" : { webinar: "Webinar", townhall: "Town hall", call: "Call" }[S.info.kind] || "Kayak meeting"}${S.info.startsAt ? " · " + new Date(S.info.startsAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""}</span>
       <h1>${esc(S.info.title)}</h1>
       <p class="km-muted">Hosted by ${esc(S.info.host)}</p>
+      <p class="km-muted" id="acc" style="margin:0"><b>${esc(accessLabel(S.info.access))} meeting.</b> ${esc(closedMeeting() ? CLOSED_NOTE : S.info.wait ? "The host lets each guest in." : S.info.role === "host" ? accessLine(S.info.access) : "")}</p>
       ${S.info.name ? `<p>Joining as <b>${esc(S.info.name)}</b></p>` : `<div class="field"><label for="nm">Your name</label><input class="input" id="nm" maxlength="60" autocomplete="name" value="${esc(S.name)}" placeholder="As you'd like others to see it"></div>`}
       <div class="devs"><div class="field"><label for="dmic">Microphone</label><select class="input" id="dmic">${opt("audioinput", S.devices.mic)}</select></div><div class="field"><label for="dcam">Camera</label><select class="input" id="dcam">${opt("videoinput", S.devices.cam)}</select></div>${canPickSpeaker ? `<div class="field"><label for="dspk">Speaker</label><div style="display:flex;gap:8px"><select class="input" id="dspk" style="flex:1">${opt("audiooutput", S.sinkId)}</select><button class="kb" type="button" id="dtest" title="Play a test sound">Test</button></div></div>` : ""}</div>
       <button class="kb primary" id="join">${S.info.role === "guest" && S.info.lobby ? "Ask to join" : "Join now"}</button>
@@ -813,6 +821,7 @@ function toggleHand() { S.hand = !S.hand; send({ t: "state", hand: S.hand }); ba
 function roomUi() {
   app.innerHTML = `
   <div class="top"><img src="/_shared/logos/MeetByKayak_Logo_Reversed.svg" alt="Meet by Kayak"><span class="title" id="ttl"></span>
+    <span class="pill hide-sm" id="accpill" title="${esc(closedMeeting() ? CLOSED_NOTE : accessLine(S.info.access))}">${esc(accessLabel(S.info.access))}</span>
     <span class="pill rec" id="recpill" hidden><i></i> Recording<span id="recstat"></span></span><span class="pill" id="cappill" hidden>${ic("cc")} <span id="captxt">Captions on</span></span>
     <span class="pill e2e hide-sm" title="Audio and video are encrypted. They travel directly between browsers, or through Kayak's media service in a town hall. With captions on, speech is also sent to Kayak's servers to be transcribed.">${ic("lock")} Encrypted</span><span class="pill" id="clock">0:00</span></div>
   <div class="main"><div class="stage"><div class="grid" id="grid"></div><div class="caps" id="caps" aria-live="polite"></div></div><aside class="side" id="side" hidden></aside></div>
@@ -860,7 +869,7 @@ function bar() {
   $("#bscr").onclick = toggleScreen;
   $("#bhand").onclick = toggleHand;
   const react = (anchor) => menu(anchor, ["👍", "👏", "🎉", "❤️", "😂", "🙏"].map((x) => [x, () => send({ t: "react", e: x })]), true);
-  const captions = () => (isHost() ? send({ t: "room", captions: !S.room.captions }) : panel("transcript"));
+  const captions = () => (closedMeeting() ? toast(CLOSED_NOTE, "warn", 7000) : isHost() ? send({ t: "room", captions: !S.room.captions }) : panel("transcript"));
   $("#breact").onclick = (e) => react(e.currentTarget);
   $("#bcc").onclick = captions;
   $("#brec") && ($("#brec").onclick = () => (S.rec ? stopRecording() : startRecording()));
@@ -1233,6 +1242,7 @@ const sha256 = async (blob) => [...new Uint8Array(await crypto.subtle.digest("SH
 
 async function startRecording() {
   if (S.rec || S.recStarting) return;
+  if (closedMeeting()) return void toast(CLOSED_NOTE, "warn", 7000);
   if (!recType()) return void toast(REC_NONE, "warn", 9000);
   S.recStarting = true;
   let rec = null;
@@ -1543,8 +1553,8 @@ function endScreen(msg) {
       ${stars("overall", "Overall")}${stars("audio", "Sound")}${stars("video", "Video")}${stars("ease", "Ease of use")}
       <div class="field"><label>Anything go wrong?</label><div class="chips">${ISSUES.map((i) => `<button type="button" class="chip" data-i="${esc(i)}">${esc(i)}</button>`).join("")}</div></div>
       <div class="field"><label for="fc">Tell us more (optional)</label><textarea class="input" id="fc" rows="3" maxlength="2000" style="padding:10px"></textarea></div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="kb primary">Send feedback</button><button class="kb" type="button" id="rejoin">Rejoin</button>${token ? "" : `<a class="kb" href="/app">Back to workspace</a>`}${isHost() ? `<button class="kb" type="button" id="mins">Write the minutes</button><button class="kb" type="button" id="notesdl2">Notes.AI record</button>` : ""}</div>
-    </form><div id="minbox"></div></div></div>`;
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="kb primary">Send feedback</button><button class="kb" type="button" id="rejoin">Rejoin</button>${token ? "" : `<a class="kb" href="/app">Back to workspace</a>`}${isHost() && !closedMeeting() ? `<button class="kb" type="button" id="mins">Write the minutes</button><button class="kb" type="button" id="notesdl2">Notes.AI record</button>` : ""}</div>
+    </form><div id="minbox">${closedMeeting() ? `<p class="note">${esc(CLOSED_NOTE)}</p>` : ""}</div></div></div>`;
   $$(".stars").forEach((s) => s.addEventListener("click", (e) => { const b = e.target.closest("[data-n]"); if (!b) return; fb[s.dataset.k] = +b.dataset.n; $$("button", s).forEach((x) => x.classList.toggle("on", +x.dataset.n <= fb[s.dataset.k])); }));
   $$(".chip").forEach((c) => (c.onclick = () => { c.classList.toggle("on"); fb.issues = $$(".chip.on").map((x) => x.dataset.i); }));
   $("#rejoin").onclick = () => location.reload();

@@ -5,6 +5,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const D = window.kayakDesktop || null; // present inside the Windows / Mac app
 import { install } from "./ws-plus.js";
 import { LANGUAGES, READ_IN } from "./langs.js";
+import { accessField, accessLabel } from "./access.js";
 import { desktopDownloadsOpen, olderThan, DESKTOP_SAFE_FROM, DESKTOP_OLD_APP_NOTICE } from "./desktop-release.js";
 
 const P = {
@@ -870,7 +871,7 @@ async function renderMeetings(main) {
   $("#up").innerHTML = r.upcoming.length ? `<div class="mt-list">${r.upcoming.map((m) => {
     const d = m.starts_at ? new Date(m.starts_at) : null;
     return `<div class="mt-row"><div class="mt-when">${m.status === "live" ? '<span class="live">Live</span>' : d ? `<b>${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</b><small>${fmtDay(m.starts_at)}</small>` : "<b>Now</b>"}</div>
-      <div><b>${esc(m.title)}</b><br><small style="color:var(--muted)">${[kindLabel[m.kind], m.channel_name ? "#" + m.channel_name : "", "Host: " + m.host_name, m.duration_min + " min"].filter(Boolean).map(esc).join(" · ")}</small></div>
+      <div><b>${esc(m.title)}</b><br><small style="color:var(--muted)">${[kindLabel[m.kind], accessLabel(m.access), m.channel_name ? "#" + m.channel_name : "", "Host: " + m.host_name, m.duration_min + " min"].filter(Boolean).map(esc).join(" · ")}</small></div>
       <div class="acts"><button class="btn p sm" data-join="${m.id}">Join</button><button class="ib" data-mm="${m.id}" aria-label="More">${ic("more")}</button></div></div>`;
   }).join("")}</div>` : `<p class="mk-small" style="color:var(--muted)">No upcoming meetings.</p>`;
   $("#rec").innerHTML = r.recent.length ? `<div class="mt-list">${r.recent.map((m) => `<div class="mt-row"><div class="mt-when"><small>${m.ended_at ? fmtDay(m.ended_at) : ""}</small></div><div><b>${esc(m.title)}</b></div><div class="acts">${m.has_minutes ? `<button class="btn sm" data-min="${m.id}">${ic("ai")} Minutes</button>` : ""}</div></div>`).join("")}</div>` : `<p class="mk-small" style="color:var(--muted)">Meetings you attend appear here with their AI minutes.</p>`;
@@ -880,8 +881,10 @@ async function renderMeetings(main) {
 }
 async function meetingMenu(anchor, m) {
   const r = await api(`/meetings/${m.id}`).catch((e) => toast(e.message)); if (!r) return;
-  const items = [[`${ic("link")} Copy meeting link`, () => copy(r.url, "Meeting link copied. People sign in to join.")]];
-  if (r.guestLink) items.push([`${ic("link")} Copy guest link (no account needed)`, () => copy(r.guestLink, "Guest link copied. Anyone with it can ask to join; you admit them from the lobby.")]);
+  const acc = r.meeting.access;
+  const items = [[`${ic("link")} Copy meeting link`, () => copy(r.url, acc === "open" ? "Meeting link copied. Anyone signed in can join." : acc === "org" ? "Meeting link copied. People in your organisation, and anyone you invited, sign in to join." : "Meeting link copied. Only people you invited can join with it, signed in.")]];
+  if (r.guestLink) items.push([`${ic("link")} Copy guest link (no account needed)`, () => copy(r.guestLink, acc === "open" ? "Guest link copied. Anyone with it can ask to join; the waiting-room setting decides whether they wait." : "Guest link copied. Anyone with it can ask to join; you let each of them in.")]);
+  if (r.host && isEmp() && ["scheduled", "live"].includes(r.meeting.status)) items.push([`${ic("people")} Invite people by email`, () => inviteToMeeting(r.meeting)]);
   if (m.starts_at) {
     const s = new Date(m.starts_at), e = new Date(+s + m.duration_min * 60_000), z = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
     const det = `Join on Meet by Kayak: ${r.url}`;
@@ -889,7 +892,7 @@ async function meetingMenu(anchor, m) {
       [`${ic("cal")} Add to Google Calendar`, () => window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(m.title)}&dates=${z(s)}/${z(e)}&details=${encodeURIComponent(det)}&location=${encodeURIComponent(r.url)}`, "_blank", "noopener")],
       [`${ic("download")} Download calendar file (.ics)`, () => (location.href = `/api/ws/meetings/${m.id}/ics`)]);
   }
-  if (r.host && r.meeting.status === "scheduled") items.push("-", [`${ic("cal")} Change the time or title`, () => editMeeting(r.meeting)]);
+  if (r.host && r.meeting.status === "scheduled") items.push("-", [`${ic("cal")} Change the time, title or who can join`, () => editMeeting(r.meeting)]);
   if (r.host) items.push("-", ['<span style="color:var(--danger)">Cancel meeting</span>', async () => { if (!confirm(`Cancel “${m.title}”?`)) return; await post(`/meetings/${m.id}/cancel`); renderMeetings($("#main")); }]);
   menu(anchor, items);
 }
@@ -899,11 +902,25 @@ function editMeeting(mt) {
   dialog(`<form><h3>Change the meeting</h3>
     <div class="fld"><label for="et">Title</label><input id="et" maxlength="140" required value="${esc(mt.title)}"></div>
     <div class="row2"><div class="fld"><label for="es">Starts</label><input id="es" type="datetime-local" required value="${local}"></div><div class="fld"><label for="ed">Length</label><select id="ed">${[15, 30, 45, 60, 90, 120, 180].map((n) => `<option value="${n}" ${n === mt.duration_min ? "selected" : ""}>${n < 60 ? n + " minutes" : n / 60 + (n === 60 ? " hour" : " hours")}</option>`).join("")}</select></div></div>
-    <p style="color:var(--muted);font-size:.9rem">The meeting keeps its link. People in the conversation and invited members are told, and connected calendars are updated.</p>
+    ${accessField("ea", mt.access, isEmp() ? null : ["private", "confidential"])}
+    <p style="color:var(--muted);font-size:.9rem">The meeting keeps its link. People in the conversation and invited members are told, and connected calendars are updated. Who can join can be changed until the meeting starts.</p>
     <div class="foot"><button class="btn" data-close>Cancel</button><button class="btn p">Save changes</button></div></form>`, (d) => {
     $("form", d).onsubmit = async (e) => {
       e.preventDefault();
-      try { await post(`/meetings/${mt.id}`, { title: $("#et", d).value, startsAt: new Date($("#es", d).value).toISOString(), duration: +$("#ed", d).value }, "PATCH"); d.close(); toast("Meeting updated."); renderMeetings($("#main")); }
+      try { await post(`/meetings/${mt.id}`, { title: $("#et", d).value, startsAt: new Date($("#es", d).value).toISOString(), duration: +$("#ed", d).value, access: $("input[name=ea]:checked", d)?.value }, "PATCH"); d.close(); toast("Meeting updated."); renderMeetings($("#main")); }
+      catch (x) { toast(x.message); }
+    };
+  });
+}
+// The host changes who is invited by email, before or during the meeting.
+function inviteToMeeting(mt) {
+  dialog(`<form><h3>Invite people by email</h3>
+    <div class="fld"><label for="iv">Invited (emails, separated by commas)</label><textarea id="iv" rows="4" placeholder="name@client.com, colleague@kayaksa.com">${esc((mt.invitees || []).join(", "))}</textarea>
+    <small>People on this list join signed in with that email address. Taking someone off the list also stops a personal invitation link sent to them.${mt.channel_id ? " Everyone in the meeting's conversation is invited already." : ""}</small></div>
+    <div class="foot"><button class="btn" data-close>Cancel</button><button class="btn p">Save</button></div></form>`, (d) => {
+    $("form", d).onsubmit = async (e) => {
+      e.preventDefault();
+      try { const r = await post(`/meetings/${mt.id}/invitees`, { invitees: $("#iv", d).value }); d.close(); toast(r.invitees.length ? `${r.invitees.length} ${r.invitees.length === 1 ? "person is" : "people are"} invited by email.` : "Nobody is invited by email now."); }
       catch (x) { toast(x.message); }
     };
   });
@@ -931,12 +948,17 @@ function newMeeting(ch = null) {
     <div class="row2"><div class="fld"><label for="ms">Starts</label><input id="ms" type="datetime-local" required value="${local}"></div><div class="fld"><label for="md">Length</label><select id="md">${[15, 30, 45, 60, 90, 120, 180].map((n) => `<option value="${n}" ${n === 30 ? "selected" : ""}>${n < 60 ? n + " minutes" : n / 60 + (n === 60 ? " hour" : " hours")}</option>`).join("")}</select></div></div>
     <div class="row2"><div class="fld"><label for="mc">Conversation</label><select id="mc"><option value="">None: invite by email</option>${convs.map((c) => `<option value="${c.id}" ${ch?.id === c.id ? "selected" : ""}>${esc(c.kind === "dm" ? chName(c) : "#" + chName(c))}</option>`).join("")}</select><small>Everyone in the conversation can join.</small></div>
     ${isEmp() ? `<div class="fld"><label for="mk">Type</label><select id="mk"><option value="meeting">Meeting</option><option value="client">Client meeting (lobby on)</option><option value="webinar">Webinar (every attendee waits in the lobby)</option></select></div>` : ""}</div>
-    ${isEmp() ? `<div class="fld"><label for="mi">Also invite by email (optional)</label><input id="mi" placeholder="name@client.com, …"><small>People without an account join through the guest link and wait in the lobby.</small></div>` : ""}
+    ${isEmp() ? `<div class="fld"><label for="mi">Also invite by email (optional)</label><input id="mi" placeholder="name@client.com, …"><small>People without an account join through the guest link and wait until you let them in.</small></div>` : ""}
+    ${accessField("ma", "private", isEmp() ? null : ["private", "confidential"])}
     <div class="foot"><button class="btn" data-close>Cancel</button><button class="btn p">Schedule</button></div></form>`, (d) => {
+    // A webinar is open unless the host says otherwise; any other type starts as private. A choice made by hand is kept.
+    let chose = false;
+    $$("input[name=ma]", d).forEach((x) => (x.onchange = () => (chose = true)));
+    $("#mk", d) && ($("#mk", d).onchange = () => { if (!chose) $(`input[name=ma][value=${$("#mk", d).value === "webinar" ? "open" : "private"}]`, d).checked = true; });
     $("form", d).onsubmit = async (e) => {
       e.preventDefault();
       try {
-        const r = await post("/meetings", { title: $("#mt", d).value, startsAt: new Date($("#ms", d).value).toISOString(), duration: +$("#md", d).value, channel_id: $("#mc", d).value || undefined, kind: $("#mk", d)?.value, invitees: $("#mi", d)?.value || "" });
+        const r = await post("/meetings", { title: $("#mt", d).value, startsAt: new Date($("#ms", d).value).toISOString(), duration: +$("#md", d).value, channel_id: $("#mc", d).value || undefined, kind: $("#mk", d)?.value, invitees: $("#mi", d)?.value || "", access: $("input[name=ma]:checked", d)?.value });
         d.close(); toast("Meeting scheduled. Add it to your calendar from the ⋯ menu."); go("meetings");
       } catch (x) { toast(x.message); }
     };
