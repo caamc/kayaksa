@@ -19,7 +19,7 @@ export const REC_PART = 5 * 1024 * 1024;
 export const REC_MAX_PARTS = 10_000;
 export const REC_SLICE_MS = 2000;                 // the browser hands over, and checkpoints, what it has recorded this often
 export const REC_MAX_HELD = 60 * 1024 * 1024;     // the most a browser may hold while uploads are behind; then it stops recording
-export const TAIL_MERGE = 16;                     // a part's checkpoints are merged into one object when there are this many
+export const TAIL_MERGE = 12;                     // a part's checkpoints are merged into one object when there are this many
 const FINISH_CLAIM_MS = 120_000;                  // a finish that never reported back is given up on after this long
 
 interface RecEnv { DB: D1Database; REC: R2Bucket }
@@ -109,8 +109,25 @@ export async function assemblePart(run: Piece[], read: (key: string) => Promise<
   return { bytes: out.subarray(0, at), used, stopped };
 }
 
-const piecesOf = async (env: RecEnv, id: string): Promise<Piece[]> =>
-  (await env.DB.prepare("SELECT part, pos, len, sha256, r2_key AS key FROM recording_checkpoints WHERE recording_id = ? ORDER BY part, pos").bind(id).all<Piece>()).results;
+// A checkpoint is one object in storage and nothing else: its key says which bytes it holds
+// (rec-tail/<meeting>/<recording>/<part>-<pos>-<len>) and its metadata carries their SHA-256. So there is
+// no second record to fall out of step with it, and no database write for each one.
+type Stored = Piece & { at: number };
+const tailPrefix = (r: { id: string; meeting_id: string }) => `${TAIL_PREFIX}${r.meeting_id}/${r.id}/`;
+export function pieceOf(key: string, sha256: string | undefined, size?: number): Piece | null {
+  const m = /\/(\d+)-(\d+)-(\d+)$/.exec(key);
+  return m && /^[0-9a-f]{64}$/.test(sha256 || "") && (size == null || size === +m[3]) ? { part: +m[1], pos: +m[2], len: +m[3], sha256: sha256!, key } : null;
+}
+async function piecesOf(env: RecEnv, r: { id: string; meeting_id: string }): Promise<Stored[]> {
+  const out: Stored[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.REC.list({ prefix: tailPrefix(r), cursor, include: ["customMetadata"] });
+    for (const o of page.objects) { const p = pieceOf(o.key, o.customMetadata?.sha256, o.size); if (p) out.push({ ...p, at: o.uploaded.getTime() }); }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return out;
+}
 const readPiece = (env: RecEnv) => async (key: string) => { const o = await env.REC.get(key); return o ? o.arrayBuffer() : null; };
 
 /** What the server holds of a recording still being made: the next part to upload, and how far into the
@@ -120,8 +137,11 @@ export function heldOf(parts: Part[], pieces: Piece[]): { next: number; held: nu
   const first = reachOf(tailRun(pieces, stored + 1));
   return { next: stored + 1, held: stored * REC_PART + first + (first === REC_PART ? reachOf(tailRun(pieces, stored + 2)) : 0) };
 }
-
-export const recordingState = async (env: RecEnv, r: { id: string; parts: string }) => heldOf(partsOf(r.parts), await piecesOf(env, r.id));
+/** The same, read from storage, with when the recording last received anything (a part or a checkpoint). */
+export async function recordingState(env: RecEnv, r: { id: string; meeting_id: string; parts: string; last_part_at?: string | null; started_at: string }) {
+  const pieces = await piecesOf(env, r);
+  return { ...heldOf(partsOf(r.parts), pieces), fedAt: Math.max(Date.parse(r.last_part_at || r.started_at) || 0, ...pieces.map((p) => p.at)) };
+}
 
 type Refusal = { status: 400 | 409 | 413; code: string; error: string; next?: number; held?: number };
 /**
@@ -138,49 +158,38 @@ export async function addCheckpoint(env: RecEnv, r: any, part: number, pos: numb
   if (!/^[0-9a-f]{64}$/.test(sum) || (await sha256Hex(body)) !== sum) return { status: 400, code: "rec_sum", error: "A piece of the recording did not arrive intact. It is being sent again." };
   const no = wrongType(r, part, pos, body);
   if (no) return { status: 400, code: "rec_type", error: no };
-  const pieces = await piecesOf(env, r.id);
+  const pieces = await piecesOf(env, r);
   const at = heldOf(partsOf(r.parts), pieces), abs = (part - 1) * REC_PART + pos;
   if (abs !== at.held || part > at.next + 1) {
     const same = abs < at.held && pieces.some((p) => p.part === part && p.pos === pos && p.len === len && p.sha256 === sum);
     return same ? { ok: true, ...at } : { status: 409, code: "rec_sync", error: "The recording is being brought back in step.", ...at };
   }
   const key = tailKey(r.meeting_id, r.id, part, pos, len);
-  await env.REC.put(key, body, { customMetadata: { recording: r.id, sha256: sum } });
-  await env.DB.batch([
-    env.DB.prepare("INSERT OR REPLACE INTO recording_checkpoints (recording_id, part, pos, len, sha256, r2_key, at) VALUES (?,?,?,?,?,?,?)").bind(r.id, part, pos, len, sum, key, iso()),
-    env.DB.prepare("UPDATE recordings SET last_part_at = ? WHERE id = ?").bind(iso(), r.id),
-  ]);
+  await env.REC.put(key, body, { customMetadata: { sha256: sum } });
   const run = tailRun([...pieces, { part, pos, len, sha256: sum, key }], part);
   if (run.length >= TAIL_MERGE) await mergeTail(env, r, part, run).catch((e) => console.error("meet.recording checkpoint merge failed", String(e?.message || e).slice(0, 200)));
   return { ok: true, next: at.next, held: at.held + len };
 }
 /** Many small checkpoints of one part become one object, so closing a recording never has to read more
- *  than a handful. The new object is written and recorded before the old ones are deleted. */
+ *  than a handful. The new object is stored before the old ones are deleted; until they are, the longer
+ *  one is the one used. */
 async function mergeTail(env: RecEnv, r: any, part: number, run: Piece[]) {
   const { bytes, stopped } = await assemblePart(run, readPiece(env));
   if (stopped) return; // left as they are: closing the recording uses what is good
-  const sum = await sha256Hex(bytes), key = tailKey(r.meeting_id, r.id, part, 0, bytes.length);
-  await env.REC.put(key, bytes, { customMetadata: { recording: r.id, sha256: sum } });
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM recording_checkpoints WHERE recording_id = ? AND part = ? AND pos < ?").bind(r.id, part, bytes.length),
-    env.DB.prepare("INSERT INTO recording_checkpoints (recording_id, part, pos, len, sha256, r2_key, at) VALUES (?,?,?,?,?,?,?)").bind(r.id, part, 0, bytes.length, sum, key, iso()),
-  ]);
+  const key = tailKey(r.meeting_id, r.id, part, 0, bytes.length);
+  await env.REC.put(key, bytes, { customMetadata: { sha256: await sha256Hex(bytes) } });
   await env.REC.delete(run.map((p) => p.key).filter((k) => k !== key));
 }
 /** A part has arrived whole: its checkpoints, and those of the parts before it, are no longer needed. */
-export async function dropCheckpoints(env: RecEnv, id: string, uptoPart: number) {
-  const { results } = await env.DB.prepare("SELECT r2_key FROM recording_checkpoints WHERE recording_id = ? AND part <= ?").bind(id, uptoPart).all<{ r2_key: string }>();
-  if (!results.length) return;
-  await env.DB.prepare("DELETE FROM recording_checkpoints WHERE recording_id = ? AND part <= ?").bind(id, uptoPart).run();
-  await env.REC.delete(results.map((x) => x.r2_key));
+export async function dropCheckpoints(env: RecEnv, r: { id: string; meeting_id: string }, uptoPart: number) {
+  const keys = (await piecesOf(env, r)).filter((p) => p.part <= uptoPart).map((p) => p.key);
+  if (keys.length) await env.REC.delete(keys);
 }
-/** A closed recording keeps no checkpoints: the rows go, and every object under its prefix (including any
- *  an interrupted merge left without a row). */
+/** A closed recording keeps no checkpoints: everything under its prefix goes. */
 async function clearTails(env: RecEnv, r: { id: string; meeting_id: string }) {
-  await env.DB.prepare("DELETE FROM recording_checkpoints WHERE recording_id = ?").bind(r.id).run();
   let cursor: string | undefined;
   do {
-    const page = await env.REC.list({ prefix: `${TAIL_PREFIX}${r.meeting_id}/${r.id}/`, cursor });
+    const page = await env.REC.list({ prefix: tailPrefix(r), cursor });
     if (page.objects.length) await env.REC.delete(page.objects.map((o) => o.key));
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
@@ -220,7 +229,7 @@ export async function finishRecording(env: RecEnv, r: { id: string; meeting_id: 
     if (!whole()) {
       // The end of the recording, from checkpoints: the part after the last uploaded one, and the one after
       // that when checkpoints had run ahead. One part is in memory at a time.
-      const pieces = await piecesOf(env, row.id);
+      const pieces = await piecesOf(env, row);
       for (let n = parts.length + 1; n <= REC_MAX_PARTS; n++) {
         const { bytes, stopped } = await assemblePart(tailRun(pieces, n), readPiece(env));
         if (stopped) note = [note, stopped].filter(Boolean).join("; ");
@@ -278,8 +287,8 @@ export async function salvage(env: RecEnv, meetingId: string, activeId: string |
   let saved = 0, pending = 0;
   for (const r of results) {
     if (r.id === activeId) continue;
-    const last = Date.parse(r.last_part_at || r.started_at) || 0;
-    if (Date.now() - last < graceMs) { pending++; continue; }
+    if (Date.now() - (Date.parse(r.last_part_at || r.started_at) || 0) < graceMs) { pending++; continue; }
+    if (Date.now() - (await recordingState(env, r)).fedAt < graceMs) { pending++; continue; } // checkpoints count as being fed
     const out = await finishRecording(env, r, "salvaged");
     if (out.status === "busy") { pending++; continue; } // the host's own page is closing it this moment
     if (out.status === "ready") saved++;

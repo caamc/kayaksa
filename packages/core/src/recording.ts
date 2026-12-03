@@ -47,6 +47,14 @@ export function downloadHeaders(container: unknown, title: string, startedAt: st
   return { "Content-Type": f.type, "Content-Disposition": `attachment; filename="${name}.${f.ext}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" };
 }
 
+/** What to tell someone looking at a saved recording about how it ended, or "" when it ended the ordinary
+ *  way: the host stopped it and all of it is there. */
+export function endedNote(r: { status?: string; ended_how?: string | null; complete?: number | null }): string {
+  if (r.status !== "ready") return "";
+  if (r.ended_how === "server") return r.complete ? "Closed by Kayak after the host left." : "Closed by Kayak after the host was lost. The last few seconds may be missing.";
+  return r.ended_how === "stopped" && r.complete === 0 ? "The end could not be uploaded. The last few seconds may be missing." : "";
+}
+
 // ---------------------------------------------------------------- checkpoints left behind
 // Checkpoints live under this prefix in the recordings bucket. They are deleted when their part arrives
 // and when the recording is closed. Anything still there after a week belongs to nothing (storage itself

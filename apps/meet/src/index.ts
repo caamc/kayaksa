@@ -364,7 +364,7 @@ app.put("/api/rec/:room/:id/:part", needRoom, hostOnly, async (c) => {
   await c.env.DB.prepare("UPDATE recordings SET parts = ?, size = ?, last_part_at = ? WHERE id = ?")
     .bind(JSON.stringify(list), list.reduce((a, x) => a + (x.size || 0), 0), new Date().toISOString(), r.id).run();
   // The part is stored whole, so the checkpoints that were covering it can go.
-  await dropCheckpoints(c.env, r.id, n).catch((e) => console.error("meet.recording checkpoints not dropped", String(e?.message || e).slice(0, 200)));
+  await dropCheckpoints(c.env, r, n).catch((e) => console.error("meet.recording checkpoints not dropped", String(e?.message || e).slice(0, 200)));
   return c.json({ ok: true });
 });
 
@@ -383,8 +383,8 @@ app.put("/api/rec/:room/:id/tail/:part/:pos", needRoom, hostOnly, async (c) => {
 app.get("/api/rec/:room/:id/state", needRoom, hostOnly, async (c) => {
   const r = await c.env.DB.prepare("SELECT * FROM recordings WHERE id = ? AND meeting_id = ?").bind(c.req.param("id"), c.req.param("room")).first<any>();
   if (!r) return c.json({ error: "Recording not found." }, 404);
-  const at = r.status === "recording" ? await recordingState(c.env, r) : { next: 0, held: r.size };
-  return c.json({ status: r.status, ...at, size: r.size, idleMs: Math.max(0, Date.now() - (Date.parse(r.last_part_at || r.started_at) || 0)), complete: r.complete == null ? null : !!r.complete, how: r.ended_how || null, container: r.container || null });
+  const at = r.status === "recording" ? await recordingState(c.env, r) : { next: 0, held: r.size, fedAt: Date.parse(r.ended_at || r.started_at) || 0 };
+  return c.json({ status: r.status, next: at.next, held: at.held, size: r.size, idleMs: Math.max(0, Date.now() - at.fedAt), complete: r.complete == null ? null : !!r.complete, how: r.ended_how || null, container: r.container || null });
 });
 
 app.post("/api/rec/:room/:id/finish", needRoom, hostOnly, async (c) => {
