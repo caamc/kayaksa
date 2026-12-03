@@ -27,7 +27,7 @@ export interface IcsMeeting { id: string; title: string; starts_at: string; dura
 export function meetingIcs(mt: IcsMeeting, site: string, nowIso: string): string {
   const end = new Date(Date.parse(mt.starts_at) + mt.duration_min * 60_000).toISOString();
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Kayak Strategic Advisors//Meet by Kayak//EN", "METHOD:PUBLISH", "BEGIN:VEVENT",
-    `UID:${mt.id}@${site.replace(/^https?:\/\//, "")}`,`DTSTAMP:${stamp(nowIso)}`, `DTSTART:${stamp(mt.starts_at)}`, `DTEND:${stamp(end)}`, `SUMMARY:${icsText(mt.title)}`,
+    `UID:${mt.id}@${site.replace(/^https?:\/\//, "")}`, `DTSTAMP:${stamp(nowIso)}`, `DTSTART:${stamp(mt.starts_at)}`, `DTEND:${stamp(end)}`, `SUMMARY:${icsText(mt.title)}`,
     `DESCRIPTION:${icsText(`Join on Meet by Kayak: ${site}/${mt.id}\nSign in at ${site}/login, or open the app.`)}`, `LOCATION:${site}/${mt.id}`, `URL:${site}/${mt.id}`,
     `ORGANIZER;CN=${icsParam(mt.host_name)}:mailto:${mt.host_email}`, "BEGIN:VALARM", "TRIGGER:-PT10M", "ACTION:DISPLAY", "DESCRIPTION:Meeting starts in 10 minutes", "END:VALARM", "END:VEVENT", "END:VCALENDAR"]
     .map(foldIcs).join("\r\n") + "\r\n";

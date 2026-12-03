@@ -51,10 +51,6 @@ if (!files.includes(TARGET)) { console.error(`${TARGET} is not in ${MIGRATIONS}.
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
-if (!existsSync(join(MEET, "public/_shared")) || !existsSync(join(MEET, "public/vendor/qrcode.js"))) {
-  console.log("Building the shared brand files and browser libraries (npm run build)…");
-  execFileSync("node", [join(ROOT, "scripts/build-assets.mjs")], { cwd: ROOT, stdio: "inherit" });
-}
 
 // ---------------------------------------------------------------- results
 const results = [];
@@ -249,6 +245,10 @@ function verify(db, pre, was, orphansBefore) {
 
 // ---------------------------------------------------------------- the worker on a migrated database
 async function workerReads(db) {
+  if (!existsSync(join(MEET, "public/_shared")) || !existsSync(join(MEET, "public/vendor/qrcode.js"))) {
+    console.log("Building the shared brand files and browser libraries (npm run build)…");
+    execFileSync("node", [join(ROOT, "scripts/build-assets.mjs")], { cwd: ROOT, stdio: "inherit" });
+  }
   db.use(MIGRATIONS);
   const log = join(OUT, db.name, "worker.log");
   const server = spawn(wrangler, ["dev", "-c", db.config, "--port", String(PORT), "--inspector-port", String(PORT + 1600), "--persist-to", db.state, "--log-level", "info"],
@@ -383,7 +383,7 @@ for (scenario of SCENARIOS) {
 
 // ---------------------------------------------------------------- report
 const failed = results.filter((r) => r.label === "FAIL"), passed = results.filter((r) => r.label === SIM);
-writeFileSync(join(OUT, "report.json"), JSON.stringify({ at: new Date().toISOString(), label: "PASS – SIMULATED means: local SQLite through wrangler, synthetic data. Not Cloudflare D1, not production data.", wrangler: execFileSync(wrangler, ["--version"], { env: { ...process.env, CI: "1" } }).toString().trim().split("\n").pop(), migrations: files, scenarios: SCENARIOS, timings, passed: passed.length, failed: failed.length, results }, null, 1));
+writeFileSync(join(OUT, "report.json"), JSON.stringify({ at: new Date().toISOString(), label: "PASS – SIMULATED means: local SQLite through wrangler, synthetic data. Not Cloudflare D1, not production data.", wrangler: execFileSync(wrangler, ["--version"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" } }).toString().trim().split("\n").pop(), migrations: files, scenarios: SCENARIOS, timings, passed: passed.length, failed: failed.length, results }, null, 1));
 say("\nScenario".padEnd(18) + "Checks  Failed");
 for (const s of SCENARIOS) say(s.padEnd(17) + String(results.filter((r) => r.scenario === s && r.label !== "FINDING").length).padStart(6) + String(results.filter((r) => r.scenario === s && r.label === "FAIL").length).padStart(8));
 for (const [name, t] of Object.entries(timings)) say(`\n0012 on the ${name} data (${t.rows} rows; ${t.counts.messages} messages, ${t.counts.meetings} meetings, ${t.counts.members} members, ${t.counts.calls} calls): ${(t.wallMs / 1000).toFixed(1)} s by the clock, of which about ${(t.migrationMs / 1000).toFixed(1)} s is the migration itself.`);
