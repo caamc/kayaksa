@@ -6,11 +6,14 @@
 //   node tests/e2e/meet-recording-lab.mjs kills 10            how much is lost when the host's browser is killed:
 //                                                             10 recordings, static and busy in turn, killed at
 //                                                             different moments; every measurement, worst and median
+//   node tests/e2e/meet-recording-lab.mjs kills 4 7           the same for recordings 7 to 10 only (after an interruption)
 //   node tests/e2e/meet-recording-lab.mjs length 1800         one recording of 1,800 seconds (30 minutes) of active
 //   node tests/e2e/meet-recording-lab.mjs length 3600 static  video (or of a static screen), stopped, checked and played
 //
-// (REC_LAB="kills 10" in the environment does the same as the arguments.) Local use only: the storage is
-// the local emulation, the "network" is this machine, and the browser is headless Chromium.
+// (REC_LAB="kills 10" in the environment does the same as the arguments.) Each measurement is also added, as
+// it is taken, to the file named in REC_LAB_OUT (one JSON line each), so a run that is cut short keeps what
+// it measured. Local use only: the storage is the local emulation, the "network" is this machine, and the
+// browser is headless Chromium.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,10 +25,10 @@ const browser = await launch();
 const tv = await player(browser);
 
 if (mode === "kills") {
-  const n = Math.max(1, Number(arg) || 10);
-  console.log(`Loss when the host's browser is killed: ${n} recordings`);
+  const n = Math.max(1, Number(arg) || 10), first = Math.max(1, Number(scene0) || 1);
+  console.log(`Loss when the host's browser is killed: ${n} recordings, from number ${first}`);
   const runs = [];
-  for (let i = 0; i < n; i++) {
+  for (let i = first - 1; i < first - 1 + n; i++) {
     const scene = i % 2 ? "busy" : "static";
     // Killed at a different moment each time, and anywhere within the two seconds between checkpoints.
     const after = [9, 26, 13, 34, 17, 21, 11, 29, 15, 23][i % 10] * 1000 + Math.floor(Math.random() * 2000);
@@ -41,7 +44,8 @@ if (mode === "kills") {
     const file = rec?.status === "ready" ? r2get(rec.r2_key) : null;
     const x = file ? await play(tv, file, "video/webm") : { seconds: 0, ended: false, error: `not saved (${rec?.status})`, width: 0, picture: 0 };
     const lost = recorded - x.seconds;
-    runs.push({ i: i + 1, scene, recorded, playable: x.seconds, lost, parts, tails, size: rec?.size || 0 });
+    runs.push({ i: i + 1, scene, recorded, playable: x.seconds, lost, parts, tails, size: rec?.size || 0, status: rec?.status || "", ended: x.ended, error: x.error || "" });
+    if (process.env.REC_LAB_OUT) fs.appendFileSync(process.env.REC_LAB_OUT, JSON.stringify({ at: new Date().toISOString(), ...runs.at(-1) }) + "\n");
     ok(rec?.status === "ready" && x.ended && !x.error && x.width === 1280 && x.picture > 30 && rec.checksum === checksumOf(file), `${String(i + 1).padStart(2)}. ${scene.padEnd(6)} killed after ${recorded.toFixed(2)} s: ${x.seconds.toFixed(2)} s play back, ${lost.toFixed(2)} s lost (${parts} part(s) and ${tails} checkpoints had gone up; ${(rec?.size / MiB || 0).toFixed(2)} MiB saved)${x.error ? " " + x.error : ""}`);
   }
   const by = (list) => { const s = list.map((r) => r.lost).sort((a, b) => a - b); return s.length ? { worst: s.at(-1), median: s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2, best: s[0] } : null; };
