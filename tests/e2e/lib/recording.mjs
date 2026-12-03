@@ -109,7 +109,8 @@ export async function player(browser) {
 }
 /**
  * Loads a file into a video element and plays it to the end (fast, muted). Returns:
- *   width, height   of the picture          picture  how much the first frame varies from dark to light (0 is a blank frame)
+ *   width, height   of the picture          picture  how much a frame varies from dark to light (0 is a blank frame):
+ *                                                    the first frame, or one a second into the file, whichever varies more
  *   ended           the player reached the end by itself
  *   seconds         how much played: the playable length of the file
  *   error           what the player reported, or ""
@@ -126,10 +127,14 @@ export async function play(p, body, type) {
       await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error(said() || "the file would not load")); setTimeout(() => no(new Error("no picture within 20 seconds")), 20000); });
       out.width = v.videoWidth; out.height = v.videoHeight;
       const c = document.createElement("canvas"); c.width = 160; c.height = 90; const g = c.getContext("2d", { willReadFrequently: true });
-      g.drawImage(v, 0, 0, 160, 90);
-      const d = g.getImageData(0, 0, 160, 90).data; let lo = 255, hi = 0;
-      for (let i = 0; i < d.length; i += 4) { const y = (d[i] + d[i + 1] + d[i + 2]) / 3; if (y < lo) lo = y; if (y > hi) hi = y; }
-      out.picture = Math.round(hi - lo);
+      const look = () => {
+        g.drawImage(v, 0, 0, 160, 90);
+        const d = g.getImageData(0, 0, 160, 90).data; let lo = 255, hi = 0;
+        for (let i = 0; i < d.length; i += 4) { const y = (d[i] + d[i + 1] + d[i + 2]) / 3; if (y < lo) lo = y; if (y > hi) hi = y; }
+        out.picture = Math.max(out.picture, Math.round(hi - lo));
+      };
+      look();
+      v.ontimeupdate = () => { if (v.currentTime >= 1) { v.ontimeupdate = null; look(); } };
       v.playbackRate = 16; await v.play();
       await new Promise((ok) => { v.onended = ok; v.onerror = ok; setTimeout(ok, limit); });
       out.ended = v.ended; out.seconds = Math.round(v.currentTime * 100) / 100; out.error = said();
@@ -141,7 +146,7 @@ export async function play(p, body, type) {
   return out;
 }
 /** One line for the log about a playback. */
-export const played = (x) => `${x.width}x${x.height}, played ${x.seconds} s${x.ended ? " to the end" : ", did NOT reach the end"}${x.error ? `, error: ${x.error}` : ""}`;
+export const played = (x) => `${x.width}x${x.height}, dark to light ${x.picture} of 255, played ${x.seconds} s${x.ended ? " to the end" : ", did NOT reach the end"}${x.error ? `, error: ${x.error}` : ""}`;
 
 // ---------------------------------------------------------------- inside the local storage emulation
 // The runner's worker keeps its storage in files (Miniflare's R2 emulation): a small SQLite index of the
