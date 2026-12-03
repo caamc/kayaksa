@@ -6,8 +6,8 @@ import { Hono } from "hono";
 import { audit } from "../../../packages/core/src/session";
 import { readJson, str } from "../../../packages/core/src/http";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
-import { modelFor } from "../../../packages/core/src/ai";
 import { Env, User, atLeast, uid } from "./env";
+import { hub } from "./aihub";
 import { GROUPS } from "./directory";
 import { recordUsage } from "./assistant";
 import SITE from "../../www/src/site-data.json";
@@ -143,15 +143,15 @@ grow.post("/website/enquiries/:id/triage", async (c) => {
   if (!d) return c.json({ error: "The website database is not connected." }, 503);
   const e = await d.prepare("SELECT * FROM enquiries WHERE id = ?").bind(c.req.param("id")).first<any>();
   if (!e) return c.json({ error: "Not found." }, 404);
-  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "Kayak AI is not configured." }, 503);
+  const ai = await hub(c.env);
+  if (!ai.has("anthropic")) return c.json({ error: "Kayak AI is not configured." }, 503);
   const clusters = (SITE as any).clusters.map((x: any) => x.name).join("; ");
   const prompt = `Triage this enquiry to Kayak Strategic Advisors. Clusters: ${clusters}. Reply as JSON {"summary":"two short sentences","cluster":"one cluster name","priority":"today|this week|routine","next":"the first thing the reply should offer"}.\n\nFrom: ${e.organisation || "an individual"}\nArea chosen: ${e.area}\nMessage: ${String(e.message).slice(0, 3000)}\n${e.transcript ? `Conversation with Kay (excerpt): ${String(e.transcript).slice(-3000)}` : ""}`;
-  const model = "claude-haiku-5-5";
-  const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": c.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 400, messages: [{ role: "user", content: prompt }] }) });
-  const j: any = await r.json().catch(() => ({}));
+  const r = await ai.claude("internal.triage", { max_tokens: 400, messages: [{ role: "user", content: prompt }] }, { model: "claude-haiku-5-5" });
+  const j = r.json;
   if (!r.ok) return c.json({ error: `Kayak AI: ${j?.error?.message || r.status}` }, 502);
   const text = (j.content || []).map((b: any) => b.text || "").join("");
-  await recordUsage(c.env.DB, model, "triage", prompt.length, text.length);
+  await recordUsage(c.env.DB, r.model, "triage", prompt.length, text.length);
   let t: any = {};
   try { t = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { return c.json({ error: "Kayak AI did not return a usable summary. Try again." }, 502); }
   const summary = [str(t.summary, 400), t.cluster && `Cluster: ${str(t.cluster, 80)}`, t.priority && `Reply: ${str(t.priority, 20)}`, t.next && `Offer: ${str(t.next, 200)}`].filter(Boolean).join("\n");
@@ -184,7 +184,7 @@ grow.get("/competitors", async (c) => {
     c.env.DB.prepare("SELECT i.*, c.name firm FROM competitor_items i JOIN competitors c ON c.id = i.competitor_id ORDER BY i.first_seen DESC, i.id DESC LIMIT 240").all<any>(),
     c.env.DB.prepare("SELECT b.*, u.name by_name FROM competitor_briefs b LEFT JOIN users u ON u.id = b.by_user ORDER BY b.id DESC LIMIT 1").first<any>(),
   ]);
-  return c.json({ competitors: list.results, items: items.results, brief, ai: !!c.env.ANTHROPIC_API_KEY });
+  return c.json({ competitors: list.results, items: items.results, brief, ai: (await hub(c.env)).has("anthropic") });
 });
 grow.post("/competitors", async (c) => {
   if (!atLeast(c.get("user"), "admin")) return c.json({ error: "Administrators only." }, 403);
@@ -200,14 +200,14 @@ grow.post("/competitors/check", async (c) => {
   return c.json(await checkCompetitors(c.env));
 });
 grow.post("/competitors/brief", async (c) => {
-  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "Kayak AI is not configured." }, 503);
+  const ai = await hub(c.env);
+  if (!ai.has("anthropic")) return c.json({ error: "Kayak AI is not configured." }, 503);
   const { results } = await c.env.DB.prepare("SELECT c.name firm, i.title FROM competitor_items i JOIN competitors c ON c.id = i.competitor_id WHERE i.first_seen >= ? ORDER BY i.first_seen DESC LIMIT 160").bind(new Date(Date.now() - 45 * 86400_000).toISOString()).all<any>();
   if (results.length < 3) return c.json({ error: "Not enough headlines yet. Run a check first." }, 400);
   const ours = (SITE as any).clusters.map((x: any) => `${x.name}: ${x.line}`).join("\n");
   const prompt = `You advise Kayak Strategic Advisors, a senior-led Indian advisory boutique. Its practice:\n${ours}\n\nThese are recent public insight headlines from larger firms in India:\n${results.map((r: any) => `- [${r.firm}] ${r.title}`).join("\n")}\n\nWrite a short brief for Kayak's leadership in plain British English with these headings: "What they are talking about" (4-6 themes, which firms), "Where they are quiet" (gaps Kayak can own), "How Kayak can capitalise" (5 specific actions: an insight to publish, a Confluence section angle, a service page to sharpen, an event or webinar, an outreach list), and "Watch" (2 risks). Refer to the firms factually by name; no disparagement, no claims about their quality, and no copying of their wording. Under 450 words.`;
-  const model = modelFor(c.env, "anthropic");
-  const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": c.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 1400, messages: [{ role: "user", content: prompt }] }) });
-  const j: any = await r.json().catch(() => ({}));
+  const r = await ai.claude("internal.competitors", { max_tokens: 1400, messages: [{ role: "user", content: prompt }] });
+  const j = r.json, model = r.model;
   if (!r.ok) return c.json({ error: `Kayak AI: ${j?.error?.message || r.status}` }, 502);
   const body = (j.content || []).map((b: any) => b.text || "").join("").trim();
   await recordUsage(c.env.DB, model, "competitors", prompt.length, body.length);

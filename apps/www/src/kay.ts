@@ -1,8 +1,10 @@
 // Kay: Kayak's website assistant. Server side only: model keys never reach the browser.
 import { Hono } from "hono";
 import { pickProvider, streamText, ProviderId, ChatMessage, availableProviders } from "../../../packages/core/src/ai";
+import { hasKey, Way } from "../../../packages/core/src/aiplugs";
 import { rateLimit, clientIp } from "../../../packages/core/src/http";
 import type { Env } from "./env";
+import { loadHub, kai, kayTeaching } from "./aihub";
 import SERVICES from "../public/assets/services.json";
 import { kayLanguageApi, modeFor, pack, translateText } from "./kay-voice";
 import { norm, known, LLAMA_NATIVE, guessLanguage } from "./kay-languages";
@@ -100,9 +102,10 @@ function wav(pcm: ArrayBuffer, rate = 24000) {
 }
 
 const styleFor = (lang?: string) => !lang || lang === "en" ? KAY_STYLE : `A confident, warm young Indian man from Mumbai speaking natural, fluent ${langName(lang)} with clear, precise diction and a relaxed but crisp pace.`;
-export async function geminiSpeak(env: Env, text: string, voice: string, lang?: string) {
+// The four callers below take their key from the AI hub (aihub.ts), and a model when Settings chose one.
+export async function geminiSpeak(env: Env, text: string, voice: string, lang?: string, model?: string) {
   const style = styleFor(lang);
-  const models = [env.KAY_TTS_MODEL, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"].filter(Boolean) as string[];
+  const models = [model, env.KAY_TTS_MODEL, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"].filter(Boolean) as string[];
   let last = "";
   for (const model of [...new Set(models)]) {
     // The current API takes voiceConfig.voice and speech_metadata; older models take prebuiltVoiceConfig and a style line.
@@ -111,7 +114,7 @@ export async function geminiSpeak(env: Env, text: string, voice: string, lang?: 
       { contents: [{ role: "user", parts: [{ text: !lang || lang === "en" ? `Say in a confident, warm, polished Indian English accent: ${text}` : `${style} Say: ${text}` }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } },
     ];
     for (const body of bodies) {
-      const r = await fetch(`${GEMINI}/${model}:generateContent`, { method: "POST", headers: { "x-goog-api-key": env.GEMINI_API_KEY!, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const r = await fetch(`${GEMINI}/${model}:generateContent`, { method: "POST", headers: { "x-goog-api-key": kai(env).key("google"), "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) { last = `${model} ${r.status} ${(await r.text()).slice(0, 160)}`; if (r.status === 404) break; continue; }
       const j: any = await r.json();
       const part = j?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData || p.inline_data);
@@ -126,29 +129,29 @@ export async function geminiSpeak(env: Env, text: string, voice: string, lang?: 
   }
   throw new Error(last || "Gemini speech failed");
 }
-export async function openaiSpeak(env: Env, text: string, lang?: string) {
+export async function openaiSpeak(env: Env, text: string, lang?: string, model?: string) {
   const r = await fetch("https://api.openai.com/v1/audio/speech", {
-    method: "POST", headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: "ash", input: text, response_format: "mp3", instructions: styleFor(lang) }),
+    method: "POST", headers: { Authorization: `Bearer ${kai(env).key("openai")}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: model || "gpt-4o-mini-tts", voice: "ash", input: text, response_format: "mp3", instructions: styleFor(lang) }),
   });
   if (!r.ok) throw new Error(`openai ${r.status}`);
   return { bytes: await r.arrayBuffer(), type: "audio/mpeg" };
 }
-export async function geminiTranscribe(env: Env, buf: ArrayBuffer, type: string) {
-  const r = await fetch(`${GEMINI}/gemini-flash-lite-latest:generateContent`, {
-    method: "POST", headers: { "x-goog-api-key": env.GEMINI_API_KEY!, "Content-Type": "application/json" },
+export async function geminiTranscribe(env: Env, buf: ArrayBuffer, type: string, model?: string) {
+  const r = await fetch(`${GEMINI}/${model || "gemini-flash-lite-latest"}:generateContent`, {
+    method: "POST", headers: { "x-goog-api-key": kai(env).key("google"), "Content-Type": "application/json" },
     body: JSON.stringify({ contents: [{ role: "user", parts: [{ inlineData: { mimeType: type, data: b64(buf) } }, { text: "Transcribe exactly what the speaker says, in the language and script they use (Indian English, Hindi or Hinglish are common). Names you may hear: Kayak, Kay, SayUsNow, SeeCounter, NexaPair, DocuVow, DPDP, SEBI, RBI. Reply with the transcript only, nothing else. If there is no speech, reply with nothing." }] }], generationConfig: { temperature: 0 } }),
   });
   if (!r.ok) throw new Error(`gemini ${r.status}`);
   const j: any = await r.json();
   return String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "").trim();
 }
-export async function openaiTranscribe(env: Env, buf: ArrayBuffer, type: string) {
+export async function openaiTranscribe(env: Env, buf: ArrayBuffer, type: string, model?: string) {
   const form = new FormData();
   const ext = type.split("/")[1].replace("x-m4a", "m4a").replace("mpeg", "mp3");
   form.append("file", new File([buf], `speech.${ext}`, { type }));
-  form.append("model", "gpt-4o-mini-transcribe");
-  const r = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form });
+  form.append("model", model || "gpt-4o-mini-transcribe");
+  const r = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${kai(env).key("openai")}` }, body: form });
   if (!r.ok) throw new Error(`openai ${r.status}`);
   return String(((await r.json()) as any).text || "").trim();
 }
@@ -230,6 +233,9 @@ const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.str
 
 export function kayApi(getData: (c: any) => Promise<SiteData>) {
   const app = new Hono<{ Bindings: Env }>();
+  // Every Kay request starts by reading the AI connections (one small database read), so the routes below
+  // and in kay-voice.ts can ask the hub which keys are present.
+  app.use("*", async (c, next) => { await loadHub(c.env); await next(); });
 
   app.post("/chat", async (c) => {
     const ip = clientIp(c);
@@ -278,13 +284,16 @@ export function kayApi(getData: (c: any) => Promise<SiteData>) {
         }
         const data = await getData(c);
         const page = String(b.page || "/").slice(0, 120);
+        // Teaching items the staff portal approved for visitors, where they fit the question (Train Kayak AI).
+        const teach = await kayTeaching(c.env, question);
+        const systemFor = (l: string) => kaySystem(data, page, voice, l) + (teach ? `\n\n${teach}` : "");
         // 2a. Kayak AI: Kayak's own model on its Cloudflare account. Llama 3.3 writes directly in the
         //     languages it supports; for the rest it writes English and IndicTrans2 / M2M-100 translate it.
         if (mode === "kayak_ai") {
           // "Auto": the language the visitor wrote in, read from its script.
           const want = lang || (guessLanguage(question) !== "en" ? guessLanguage(question) : "");
           const direct = !want || LLAMA_NATIVE.includes(want);
-          const system = kaySystem(data, page, voice, direct ? want : "en");
+          const system = systemFor(direct ? want : "en");
           if (direct) {
             for await (const t of ownModel(c.env, system, msgs, voice ? 400 : 900)) await send("delta", { t });
           } else {
@@ -298,30 +307,44 @@ export function kayApi(getData: (c: any) => Promise<SiteData>) {
           }
           answeredBy = "kayak_ai";
           usage(c, "kayak_ai", 1);
+          await kai(c.env).worked("www.kay.own", { via: "deployed" });
           return;
         }
         // 2b. Kayak AI+. Model routing: small talk goes to a fast, low-cost model; substance goes to Claude.
         const light = isSmallTalk(question, userTurns);
-        const plan: { id: ProviderId; model?: string }[] = [];
-        if (light && c.env.GEMINI_API_KEY) plan.push({ id: "google", model: c.env.KAY_LITE_MODEL || "gemini-flash-lite-latest" });
-        for (const id of [pickProvider(c.env), ...availableProviders(c.env).map((p) => p.id)]) if (id && !plan.some((p) => p.id === id && !p.model)) plan.push({ id });
+        // The plan, in order: what Settings > AI connections chose for this kind of question (when it chose),
+        // then the deployed logic with plugged keys, then the deployment alone. With nothing set in Settings
+        // the plan is the deployed one, as before.
+        const h = kai(c.env), useId = light ? "www.kay.smalltalk" : "www.kay.chat";
+        const plan: { way: Way; id: ProviderId; model?: string; lite?: boolean }[] = [];
+        const add = (way: Way, id: ProviderId | null, model?: string, lite = false) => { if (id && !plan.some((p) => p.way === way && p.id === id && p.model === model)) plan.push({ way, id, model, lite }); };
+        for (const w of h.ways(useId)) {
+          if (w.via === "choice") { add(w, w.provider as ProviderId, w.model); continue; }
+          if (light && hasKey(w.env, "google")) add(w, "google", w.env.KAY_LITE_MODEL || "gemini-flash-lite-latest", true);
+          for (const id of [pickProvider(w.env), ...availableProviders(w.env).map((p) => p.id)]) add(w, id);
+        }
         if (!plan.length) { await send("error", { error: "I'm not connected to my AI service yet." }); return; }
-        const system = kaySystem(data, page, voice, lang);
-        let sent = false;
+        const system = systemFor(lang);
+        let sent = false, fell = "", last: unknown = null;
         for (const p of plan) {
           try {
-            for await (const t of streamText(c.env, p.id, { system, messages: msgs, maxTokens: voice ? 400 : 900, temperature: 0.7, cacheSystem: p.id === "anthropic", model: p.model })) {
+            for await (const t of streamText(p.way.env, p.id, { system, messages: msgs, maxTokens: voice ? 400 : 900, temperature: 0.7, cacheSystem: p.id === "anthropic", model: p.model })) {
               sent = true;
               await send("delta", { t });
             }
-            answeredBy = p.model ? "lite" : p.id === "anthropic" ? "claude" : p.id;
+            answeredBy = p.lite ? "lite" : p.id === "anthropic" ? "claude" : p.id;
             usage(c, answeredBy === "lite" ? "lite" : "claude", 1);
+            await h.worked(useId, p.way, fell);
+            last = null;
             break;
           } catch (e: any) {
-            console.error("kay provider failed", p.id, p.model || "", e?.message);
+            last = e;
+            console.error("kay provider failed", p.id, p.model || "", h.clean(e));
             if (sent) break; // part of an answer already went out; do not start over with another model
+            if (!fell && p.way.via !== "deployed") fell = h.fellWhy(e);
           }
         }
+        if (last) await h.failed(useId, last, fell);
         if (!sent) await send("error", { error: "I'm having trouble thinking just now. Please try again in a moment." });
       } catch (e: any) {
         console.error("kay chat", mode, e?.message);
@@ -340,8 +363,8 @@ export function kayApi(getData: (c: any) => Promise<SiteData>) {
   // Speech to text, spoken replies, translation and transliteration in many languages (kay-voice.ts).
   // Gemini and OpenAI stay as Kayak AI+ fallbacks; Kay's English voice is still Gemini "Iapetus".
   app.route("/", kayLanguageApi((env) => ({
-    transcribe: { gemini: (b, t) => geminiTranscribe(env, b, t), openai: (b, t) => openaiTranscribe(env, b, t) },
-    voices: (e) => ({ gemini: (t, l) => geminiSpeak(e, t, e.KAY_VOICE || "Iapetus", l), openai: (t, l) => openaiSpeak(e, t, l) }),
+    transcribe: { gemini: (b, t, m) => geminiTranscribe(env, b, t, m), openai: (b, t, m) => openaiTranscribe(env, b, t, m) },
+    voices: (e) => ({ gemini: (t, l, m) => geminiSpeak(e, t, e.KAY_VOICE || "Iapetus", l, m), openai: (t, l, m) => openaiSpeak(e, t, l, m) }),
   })));
 
   return app;

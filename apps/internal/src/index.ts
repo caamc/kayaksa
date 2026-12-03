@@ -25,6 +25,8 @@ import { grow, checkCompetitors } from "./grow";
 import { people, runCelebrations } from "./people";
 import { vault } from "./vault";
 import { driveApi, drivePages } from "./gdrive";
+import { settings } from "./aisettings";
+import { train } from "./train";
 import { signMeet } from "../../../packages/core/src/meettoken";
 
 type V = { Bindings: Env; Variables: { user: User } };
@@ -82,7 +84,7 @@ app.use("/api/meet/*", guard);
 app.use("/api/meet", guard);
 app.use("/api/confluence/*", guard);
 app.use("/api/confluence", guard);
-for (const p of ["dash", "ops", "workspace", "briefs", "clienttools", "grow", "people", "vault"]) { app.use(`/api/${p}`, guard); app.use(`/api/${p}/*`, guard); }
+for (const p of ["dash", "ops", "workspace", "briefs", "clienttools", "grow", "people", "vault", "settings", "train"]) { app.use(`/api/${p}`, guard); app.use(`/api/${p}/*`, guard); }
 app.use("/oauth/*", guard);
 app.route("/api/vault/drive", driveApi);
 app.route("/oauth/drive", drivePages);
@@ -112,6 +114,8 @@ app.route("/api/clienttools", clientTools);
 app.route("/api/grow", grow);
 app.route("/api/people", people);
 app.route("/api/vault", vault);
+app.route("/api/settings", settings);
+app.route("/api/train", train);
 app.route(
   "/api/learn",
   learnApi({
