@@ -50,9 +50,12 @@ const anHourLater = (...emails) => sql(`UPDATE signin_throttle SET last_at = las
 
 // Codes. A code works once, so `right` hands out one the server has not seen and waits for the clock when
 // it must; `peek` gives the same kind of code for an attempt that is expected to be refused unchecked.
+// Only the current 30-second step or the next is used, never the one before: the server also takes the
+// previous step's code, but only until the clock ticks over, and a request that lands just after the tick
+// was refused as a wrong code (one run of this suite failed that way before this was changed).
 const stepNow = () => Math.floor(Date.now() / 30_000);
 const lastStep = new Map();
-const unused = (secret) => [stepNow() - 1, stepNow(), stepNow() + 1].find((s) => s > (lastStep.get(secret) ?? 0));
+const unused = (secret) => [stepNow(), stepNow() + 1].find((s) => s > (lastStep.get(secret) ?? 0));
 async function right(secret) { for (;;) { const s = unused(secret); if (s !== undefined) { lastStep.set(secret, s); return totp(secret, s * 30_000); } await sleep(1000); } }
 async function peek(secret) { for (;;) { const s = unused(secret); if (s !== undefined) return totp(secret, s * 30_000); await sleep(1000); } }
 let wrongs = 0;
@@ -206,7 +209,8 @@ try {
     const before = await deviceCookie(c5.own);
     const mine = await signin(c5.own, c5.email, await right(c5.secret));
     const after = await deviceCookie(c5.own);
-    ok(mine.status === 200 && (await api(c5.own, "/api/ws/boot")).status === 200, `the client still signs in from the browser they have used before (${mine.status} ${mine.j?.error || ""})`);
+    const whyNot = mine.status === 200 ? "" : ` ${mine.j?.error || ""} ${sql(`SELECT detail FROM audit_log WHERE action = 'meet.signin.failed' AND detail LIKE '%${c5.email}%' ORDER BY id DESC LIMIT 1`)[0]?.detail || ""}`;
+    ok(mine.status === 200 && (await api(c5.own, "/api/ws/boot")).status === 200, `the client still signs in from the browser they have used before (${mine.status}${whyNot})`);
     ok(before && after && before.value !== after.value && n(`SELECT COUNT(*) n FROM signin_devices WHERE member_id = '${c5.id}'`) === 1 && n(`SELECT COUNT(*) n FROM signin_devices WHERE id = '${sha(before.value)}'`) === 0, "signing in gives that browser a new device token, and the old one stops working");
 
     // The attacker asks for the link too. It goes to the client's inbox, never to the attacker.
