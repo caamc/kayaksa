@@ -1110,6 +1110,47 @@
    ]
   },
   {
+   "id": "gst-e-invoicing-reverse-charge",
+   "section": "Regulatory Radar",
+   "cluster": "tax-legal-regulatory",
+   "mins": 3,
+   "published_at": "2026-12-03",
+   "title": "E-invoicing reaches reverse charge on 1 January",
+   "dek": "From 1 January 2027, businesses already within GST e-invoicing must also raise e-invoices for what they buy from unregistered suppliers under reverse charge, and for services they import. The buyer raises the invoice, so the work sits in accounts payable.",
+   "body": [
+    "Until now, GST e-invoicing has been about what a business sells. Invoices to registered customers and for exports are reported to an invoice registration portal and come back with an Invoice Reference Number. A notification dated 26 October 2026 adds part of what a business buys. From 1 January 2027 the requirement also covers supplies received from an unregistered person where the recipient pays the tax under reverse charge, and imports of services.",
+    "## What changed",
+    "Notification No. 04/2026–Central Tax amends the 2020 notification that sets the scope of e-invoicing. It adds the two categories and comes into force on 1 January 2027. It does not change who is covered: the turnover threshold in the 2020 notification was lowered to ₹5 crore from 1 August 2023, and the new notification leaves it alone.",
+    "In both new cases there is no registered supplier in India to issue the invoice. The recipient raises a self-invoice. From January that self-invoice must itself be an e-invoice with a reference number. Invoices that suppliers raise are not affected.",
+    "## The dates",
+    "The GST Network issued an advisory on 17 November 2026. As reported, the facility has been open for testing since October, goes live on the invoice portals on 15 December 2026, and can be used voluntarily from 15 to 31 December for documents dated 15 December or later. From 1 January 2027 it is mandatory. We have the December dates from a published summary of the advisory, not from the advisory itself, so check the GST portal before you plan around them.",
+    "## Who should look at this",
+    "Reverse charge on purchases from unregistered persons applies only to specified supplies. For many businesses the larger number of documents is likely to come from imported services, such as software subscriptions, overseas advisers and charges from a group company abroad.",
+    "The advisory, as reported, sets no penalty of its own. The consequences of a document that should have been an e-invoice sit in the GST law and rules. Ask your tax adviser how they apply to self-invoices.",
+    "## What to do in December",
+    "List every vendor you pay under reverse charge and every overseas service provider. Ask your ERP or e-invoicing provider when the two new supply types will be available, and test them. Decide who raises the self-invoice and when; in many companies nobody owns that step today. Use the voluntary window to generate real reference numbers before it is compulsory. Tell the audit committee the date.",
+    "We help finance teams map the purchase-side process and test it before the date, alongside their tax advisers."
+   ],
+   "sources": [
+    [
+     "CBIC Notification No. 04/2026–Central Tax, 26 October 2026 (copy of the notification, CAalley)",
+     "https://caalley.com/gst26/cgst-notification-04.pdf"
+    ],
+    [
+     "Notification No. 10/2023–Central Tax, 10 May 2023: e-invoicing threshold lowered to five crore rupees (e-Gazette)",
+     "https://egazette.gov.in/WriteReadData/2023/245793.pdf"
+    ],
+    [
+     "GSTN advisory of 17 November 2026 on e-invoicing for reverse-charge supplies and import of services, summarised (CorpLawUpdates)",
+     "https://www.corplawupdates.in/updates/gstn-advisory-688-rcm-e-invoicing-mandatory"
+    ],
+    [
+     "CBIC expands e-invoicing to reverse-charge supplies from unregistered persons and import of services (Taxscan, 28 October 2026)",
+     "https://www.taxscan.in/gst/cbic-expands-e-invoicing-scope-to-cover-reverse-charge-supplies-from-unregistered-persons-and-import-of-services"
+    ]
+   ]
+  },
+  {
    "id": "dpdp-six-months-to-go",
    "section": "Regulatory Radar",
    "cluster": "tax-legal-regulatory",
