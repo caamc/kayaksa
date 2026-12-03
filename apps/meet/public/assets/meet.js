@@ -42,6 +42,7 @@ const ic = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${P[n
 const room = location.pathname.slice(1);
 import { STUDIO_DEFAULT, filterOf as studioFilter, isActive as studioActive, needsMask, drawFrame, constraints as camConstraints } from "./studio-engine.js";
 import { LANGUAGES, READ_IN } from "./langs.js";
+import * as WD from "./watchdog.js";
 const QS = new URLSearchParams(location.search);
 let token = QS.get("t");
 // Cast to a screen: a TV or room display joins to show the meeting, with no camera or microphone.
@@ -52,7 +53,7 @@ if (location.search) history.replaceState(null, "", location.pathname); // keep 
 const S = {
   info: null, me: null, name: "", ws: null, ice: [], relay: false,
   local: null, micOn: true, camOn: true, screen: null, hand: false,
-  peers: new Map(), // id -> { info, pc, polite, makingOffer, ignoreOffer, settingAnswer, streams:{cam,screens:{}}, screenIds:[], quality }
+  peers: new Map(), // id -> { info, pc, polite, makingOffer, ignoreOffer, settingAnswer, streams:{cam,screens:{}}, screenIds:[], quality, and the watchdog's: epoch, w, v, relayOnly, theirLite }
   screens: [], // screens I am presenting (up to 4 across the whole room)
   room: {}, panel: null, unread: 0, lobby: [], chat: [], captions: [], transcript: [],
   layout: "auto", rec: null, cap: null, ended: false, leaving: false, stats: { rtt: [], loss: [] }, joinedAt: 0, retries: 0,
@@ -155,7 +156,7 @@ async function prejoin() {
   if (SCREEN) {
     S.local = new MediaStream(); S.micOn = false; S.camOn = false; S.name = S.info.name || SCREEN;
     app.innerHTML = `<div class="pre" style="place-content:center;text-align:center"><div><img src="/_shared/logos/MeetByKayak_Logo_Reversed.svg" alt="Meet by Kayak" width="240"><h1>${esc(S.info.title)}</h1><p class="km-muted">${S.info.role === "guest" && S.info.lobby ? "Waiting for the host to let this screen in…" : "Connecting this screen…"}</p></div></div>`;
-    try { const ice = await api(`/api/ice/${room}`); S.ice = ice.iceServers; S.relay = ice.relay; } catch { S.ice = [{ urls: ["stun:stun.cloudflare.com:3478"] }]; }
+    try { const ice = await api(`/api/ice/${room}`); S.ice = ice.iceServers; S.relay = ice.relay; S.iceAt = Date.now(); } catch { S.ice = [{ urls: ["stun:stun.cloudflare.com:3478"] }]; }
     return connect();
   }
   S.local = await getMedia();
@@ -220,7 +221,7 @@ async function prejoin() {
     S.name = n; try { localStorage.setItem("km:name", n); } catch {}
     $("#join").disabled = true;
     meterStop?.();
-    try { const ice = await api(`/api/ice/${room}`); S.ice = ice.iceServers; S.relay = ice.relay; } catch { S.ice = [{ urls: ["stun:stun.cloudflare.com:3478"] }]; }
+    try { const ice = await api(`/api/ice/${room}`); S.ice = ice.iceServers; S.relay = ice.relay; S.iceAt = Date.now(); } catch { S.ice = [{ urls: ["stun:stun.cloudflare.com:3478"] }]; }
     connect();
   };
   // Meet Calls: an answered or placed call goes straight in, with the camera on only for video calls.
@@ -230,23 +231,30 @@ async function prejoin() {
 
 // ---------------------------------------------------------------- signalling
 function connect() {
+  clearTimeout(S.retryTimer); S.retryTimer = null;
+  if (S.ended || S.leaving) return; // left, or the meeting ended, while a reconnection was waiting its turn
   const proto = location.protocol === "https:" ? "wss" : "ws";
   // After a dropped connection, the rejoin ticket from the last welcome takes this person straight back to
   // their place: no second wait in the lobby, and no ghost of the old connection left on other screens.
   const ws = new WebSocket(`${proto}://${location.host}/ws/${room}?t=${encodeURIComponent(token || "")}&name=${encodeURIComponent(S.name)}${S.rejoin ? `&rejoin=${encodeURIComponent(S.rejoin)}` : ""}`);
-  S.ws = ws;
-  ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
-  ws.onclose = (e) => {
-    if (S.ws !== ws) return; // an older connection that has since been replaced
-    clearInterval(S.ping);
-    if (S.ended || S.leaving || [4000, 4001, 4003, 4004, 4005, 4006].includes(e.code)) return;
-    // Lost connection: tidy up and rejoin.
-    for (const id of [...S.peers.keys()]) dropPeer(id);
-    S.dropped = true;
-    if (S.retries++ < 8) { toast("Reconnecting…", "warn", 3000); setTimeout(connect, Math.min(1000 * 2 ** S.retries, 15000)); }
-    else { S.ended = true; if (S.rec) stopRecording(); cleanup(); fatal("You've been disconnected.", "Check your internet connection, then open the meeting again.", `<button class="kb primary" data-reload>Try again</button>`); }
-  };
-  ws.onopen = () => { S.retries = 0; S.ping = setInterval(() => send({ t: "ping" }), 25000); };
+  S.ws = ws; S.heardAt = Date.now(); S.probeAt = 0;
+  ws.onmessage = (e) => { if (S.ws !== ws || ws.lost) return; S.heardAt = Date.now(); S.probeAt = 0; let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
+  ws.onclose = (e) => socketLost(ws, e.code);
+  // Every check-in is also a question: "are you still there?". The watchdog reconnects if no answer comes.
+  ws.onopen = () => { S.retries = 0; S.ping = setInterval(() => { send({ t: "ping" }); S.probeAt ||= Date.now(); }, 25000); };
+}
+// The meeting's own connection has gone: the browser said so (ws.onclose), or it stopped answering and the
+// watchdog gave up on it (a connection can die without the browser noticing for a minute or more, when
+// Wi-Fi changes for instance). Either way: tidy up and rejoin, with the rejoin ticket from the last welcome.
+function socketLost(ws, code) {
+  if (S.ws !== ws || ws.lost) return; // an older connection that has since been replaced, or one already dealt with
+  ws.lost = true;
+  clearInterval(S.ping);
+  if (S.ended || S.leaving || [4000, 4001, 4003, 4004, 4005, 4006].includes(code)) return;
+  for (const id of [...S.peers.keys()]) dropPeer(id);
+  S.dropped = true;
+  if (S.retries++ < 8) { toast("Reconnecting…", "warn", 3000); S.retryTimer = setTimeout(connect, Math.min(1000 * 2 ** S.retries, 15000)); }
+  else { S.ended = true; if (S.rec) stopRecording(); cleanup(); fatal("You've been disconnected.", "Check your internet connection, then open the meeting again.", `<button class="kb primary" data-reload>Try again</button>`); }
 }
 const send = (m) => { if (S.ws?.readyState === 1) S.ws.send(JSON.stringify(m)); };
 
@@ -291,7 +299,7 @@ function onMsg(m) {
     case "ended": S.ended = true; if (S.rec) stopRecording(); cleanup(); return endScreen(`The meeting was ended by ${m.by}.`);
     // Kayak's monthly Cloudflare Realtime limits (see usage.ts on the server)
     case "capped": S.ended = true; cleanup(); return fatal("This town hall is paused for the rest of the month.", "Kayak's monthly allowance for large meetings has been used. Ask the host to hold it as a regular meeting (up to 12 people with video).");
-    case "sfuStop": { try { S.sfu?.pc.close(); } catch {} S.sfu = null; for (const x of S.peers.values()) { x.streams = { screens: {} }; x.pulled = new Map(); } render(); return void toast("Kayak's monthly allowance for town halls has been used, so this town hall's audio and video have stopped. Chat and Q&A still work.", "warn", 0); }
+    case "sfuStop": { try { S.sfu?.pc.close(); } catch {} S.sfu = null; S.sfuW = WD.watch(Date.now()); for (const x of S.peers.values()) { x.streams = { screens: {} }; x.pulled = new Map(); } render(); return void toast("Kayak's monthly allowance for town halls has been used, so this town hall's audio and video have stopped. Chat and Q&A still work.", "warn", 0); }
     case "turnStop": return turnStop();
   }
 }
@@ -311,11 +319,17 @@ const together = (info) => !S.br?.open || (info.br || null) === (S.me?.br || nul
 const pcs = () => [...[...S.peers.values()].map((x) => x.pc), S.sfu?.pc].filter(Boolean);
 function addPeer(info) {
   if (S.peers.has(info.id) || info.id === S.me.id) return;
-  const x = { info, pc: null, polite: S.me.id > info.id, makingOffer: false, ignoreOffer: false, settingAnswer: false, streams: { screens: {} }, screenIds: [], quality: "good", pulled: new Map() };
+  const x = { info, pc: null, polite: S.me.id > info.id, makingOffer: false, ignoreOffer: false, settingAnswer: false, streams: { screens: {} }, screenIds: [], quality: "good", pulled: new Map(),
+    epoch: 0, relayOnly: false, fresh: null, theirLite: false, kbps: null, w: WD.watch(Date.now()), v: WD.videoWatch() };
   S.peers.set(info.id, x);
   if (S.room.sfu) return sfuSubscribe(x);
   if (together(info)) pair(x);
 }
+// Everything two browsers tell each other about their connection carries the number of the connection it is
+// about (x.epoch, which goes up each time the watchdog rebuilds that connection), so that a late message
+// about the old connection is never applied to its replacement.
+const sig = (x, data) => send({ t: "signal", to: x.info.id, data: { ...data, e: x.epoch } });
+const pcConfig = (x) => ({ iceServers: S.ice, bundlePolicy: "max-bundle", iceTransportPolicy: x.relayOnly ? "relay" : "all" });
 // Two people who should be connected: ONE of them starts the connection (the one with the smaller id), and
 // the other answers. When both started at once, one had to back off its first offer, and a browser that
 // backs off before it has found its first network path can fail to find any: that pair then had no sound
@@ -328,27 +342,30 @@ function pair(x) {
 }
 function unlink(x) {
   clearTimeout(x.wait);
-  x.pc?.close(); x.pc = null; x.streams = { screens: {} }; x.makingOffer = false; x.ignoreOffer = false; x.settingAnswer = false;
+  x.pc?.close(); x.pc = null; x.streams = { screens: {} }; x.makingOffer = false; x.ignoreOffer = false; x.settingAnswer = false; x.theirLite = false; x.kbps = null;
   const a = S.audio?.get(x.info.id); if (a) { a.srcObject = null; a.remove(); S.audio.delete(x.info.id); }
 }
 function regroup() {
   if (S.room.sfu) return;
-  for (const x of S.peers.values()) { const t = together(x.info); if (t && !x.pc) pair(x); else if (!t) unlink(x); }
+  for (const x of S.peers.values()) { const t = together(x.info); if (t && !x.pc && !x.fresh) pair(x); else if (!t) unlink(x); }
   tuneBitrate();
 }
 function link(x) {
   clearTimeout(x.wait);
   const info = x.info;
-  const pc = new RTCPeerConnection({ iceServers: S.ice, bundlePolicy: "max-bundle" });
+  const pc = new RTCPeerConnection(pcConfig(x));
   x.pc = pc;
   for (const t of S.local.getTracks()) pc.addTrack(t, S.local);
   for (const st of S.screens) for (const t of st.getTracks()) pc.addTrack(t, st);
+  // (Each of these checks that this is still the connection in use: the watchdog may have replaced it.)
   pc.onnegotiationneeded = async () => {
-    try { x.makingOffer = true; await pc.setLocalDescription(); send({ t: "signal", to: info.id, data: { sdp: pc.localDescription, screenIds: myScreenIds() } }); }
-    catch (e) { console.warn(e); } finally { x.makingOffer = false; }
+    if (x.pc !== pc) return;
+    try { x.makingOffer = true; await pc.setLocalDescription(); if (x.pc === pc) sig(x, { sdp: pc.localDescription, screenIds: myScreenIds() }); }
+    catch (e) { if (x.pc === pc) console.warn(e); } finally { if (x.pc === pc) x.makingOffer = false; }
   };
-  pc.onicecandidate = ({ candidate }) => candidate && send({ t: "signal", to: info.id, data: { candidate } });
+  pc.onicecandidate = ({ candidate }) => candidate && x.pc === pc && sig(x, { candidate });
   pc.ontrack = ({ track, streams }) => {
+    if (x.pc !== pc) return;
     const st = streams[0] || new MediaStream([track]);
     if (x.screenIds.includes(st.id)) x.streams.screens[st.id] = st; else if (!x.streams.cam || x.streams.cam.id === st.id) x.streams.cam = st; else x.streams.screens[st.id] = st;
     // Audio plays through a dedicated, always-present element, never the video tile, so it keeps
@@ -359,18 +376,32 @@ function link(x) {
     render();
     if (S.rec) S.rec.addStream(st);
   };
-  pc.onconnectionstatechange = () => {
-    if (x.pc !== pc) return;
-    if (pc.connectionState === "failed") pc.restartIce();
-    render();
-  };
+  // A connection that fails is repaired by the watchdog (see "the connection watchdog"): it looks at once.
+  pc.onconnectionstatechange = () => { if (x.pc !== pc) return; watchPeers(); render(); };
   tuneBitrate();
 }
 
 async function onSignal(from, data) {
   const x = S.peers.get(from);
-  if (!x || S.room.sfu) return;
-  if (!x.pc) { if (!together(x.info)) return; link(x); }
+  if (!x || S.room.sfu || !data || typeof data !== "object") return;
+  if (data.fix !== undefined) return onFix(x, data);
+  // Which connection is this about? (Pages loaded before the watchdog existed send no number: taken as current.)
+  const e = Number.isSafeInteger(data.e) ? data.e : null;
+  const stale = () => e !== null && e < x.epoch;
+  if (stale()) return;
+  if (e !== null && e > x.epoch) {
+    // About a newer connection than ours: their notice that they were rebuilding it never reached us. Their
+    // offer starts us afresh; anything else waits for that offer.
+    if (data.sdp?.type !== "offer") return;
+    unlink(x); x.epoch = e;
+  }
+  if (data.lite !== undefined) { x.theirLite = !!data.lite; return render(); }
+  if (!x.pc) {
+    if (!together(x.info)) return;
+    // A rebuild is waiting for fresh servers: this message is for the connection it is about to make.
+    if (x.fresh) { await x.fresh; if (S.peers.get(from) !== x || stale() || S.room.sfu || !together(x.info)) return; }
+    if (!x.pc) link(x);
+  }
   const pc = x.pc;
   try {
     if (Array.isArray(data.screenIds)) x.screenIds = data.screenIds.slice(0, 4).map(String);
@@ -385,16 +416,16 @@ async function onSignal(from, data) {
       x.ignoreOffer = !x.polite && collision;
       if (x.ignoreOffer) return;
       x.settingAnswer = data.sdp.type === "answer";
-      try { await pc.setRemoteDescription(data.sdp); } finally { x.settingAnswer = false; }
-      if (data.sdp.type === "offer") { await pc.setLocalDescription(); send({ t: "signal", to: from, data: { sdp: pc.localDescription, screenIds: myScreenIds() } }); }
+      try { await pc.setRemoteDescription(data.sdp); } finally { if (x.pc === pc) x.settingAnswer = false; }
+      if (data.sdp.type === "offer") { await pc.setLocalDescription(); if (x.pc === pc) sig(x, { sdp: pc.localDescription, screenIds: myScreenIds() }); }
       // A stream may have arrived before we knew it was a screen share.
       reconcileScreens(x);
       render();
     } else if (data.screenIds || data.screenId !== undefined) { reconcileScreens(x); render();
     } else if (data.candidate) {
-      try { await pc.addIceCandidate(data.candidate); } catch (e) { if (!x.ignoreOffer) console.warn(e); }
+      try { await pc.addIceCandidate(data.candidate); } catch (e) { if (!x.ignoreOffer && x.pc === pc) console.warn(e); }
     }
-  } catch (e) { console.warn("signal", e); }
+  } catch (e) { if (x.pc === pc) console.warn("signal", e); }
 }
 
 function dropPeer(id) {
@@ -406,6 +437,140 @@ function dropPeer(id) {
   S.peers.delete(id);
   const a = S.audio?.get(id); if (a) { a.srcObject = null; a.remove(); S.audio.delete(id); }
   tuneBitrate();
+}
+
+// ---------------------------------------------------------------- the connection watchdog
+// Notices a connection that is stuck ("new" or "connecting" for too long, "disconnected", "failed", or
+// closed underneath us) and repairs it, one step at a time: find a new network path; then a new connection
+// for that one person, with fresh servers; then the same through Kayak's relay only, if the server offered
+// one; then stop, say so, and try again when the network changes or the person asks. What to do and when is
+// decided in watchdog.js, where every limit is named; this part looks once a second and carries it out.
+//
+// What a repair may and may not do: it works on the media connection between two people who are both in
+// the meeting already, over the meeting's own connection and with the ids the server gave them. It admits
+// nobody, brings nobody back, and adds no one to the room. Camera, microphone, shared screens and a raised
+// hand are not part of the connection, so they are exactly as they were when it comes back.
+const stateOf = (x) => (!x.pc ? "none" : x.pc.signalingState === "closed" ? "closed" : !x.pc.getTransceivers().length ? "idle" : x.pc.connectionState || x.pc.iceConnectionState);
+const signalling = () => S.ws?.readyState === 1 && !S.ws.lost;
+let iceBusy = null;
+/** Servers for a repair: the relay's passwords last an hour, so ones fetched a while ago may no longer work. */
+function freshIce() {
+  if (Date.now() - (S.iceAt || 0) < WD.LIMITS.iceReuseMs) return Promise.resolve();
+  return (iceBusy ||= (async () => {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), WD.LIMITS.iceTimeoutMs);
+    try { const ice = await api(`/api/ice/${room}`, { signal: stop.signal }); if (Array.isArray(ice.iceServers) && ice.iceServers.length) { S.ice = ice.iceServers; S.relay = !!ice.relay; S.iceAt = Date.now(); } }
+    catch {} // no answer in time: carry on with the servers in hand
+    finally { clearTimeout(t); iceBusy = null; }
+  })());
+}
+function refreshServers(x) {
+  const pc = x.pc;
+  return freshIce().then(() => { if (pc && x.pc === pc) try { pc.setConfiguration(pcConfig(x)); } catch {} });
+}
+// Step 1: a new network path on the same connection. The new offer goes through the usual negotiation.
+function restart(x) {
+  const pc = x.pc;
+  sig(x, { fix: x.w.attempts, kind: "restart" });
+  refreshServers(x).then(() => { if (pc && x.pc === pc) try { pc.restartIce(); } catch {} });
+}
+// Steps 2 and 3: a new connection for this one person. Both sides drop the old one; then, as when they first
+// met, one starts and the other answers (pair). `announce`: this side decided; otherwise the other side did.
+function rebuild(x, relayOnly, announce) {
+  if (announce) { x.epoch++; sig(x, { fix: x.w.attempts, kind: "rebuild", relay: !!relayOnly }); }
+  unlink(x);
+  const e = x.epoch;
+  const mine = (x.fresh = freshIce().then(() => {
+    if (x.fresh === mine) x.fresh = null;
+    if (S.peers.get(x.info.id) !== x || x.epoch !== e || x.pc || S.ended || S.leaving || S.room.sfu || !together(x.info)) return;
+    x.relayOnly = !!relayOnly && !!S.relay; // through the relay only when the server really offered one
+    pair(x);
+  }));
+}
+// The other person has begun a repair: count it, and for a rebuild drop our end of the old connection too.
+function onFix(x, d) {
+  if (!together(x.info) || (d.kind !== "restart" && d.kind !== "rebuild")) return;
+  const now = Date.now(), newer = d.kind === "rebuild" && Number.isSafeInteger(d.e) && d.e > x.epoch;
+  if (newer && now - (x.fixAt || 0) < 1000) return; // nobody rebuilds this often
+  x.w = WD.heard(x.w, { now, n: d.fix });
+  if (newer) { x.fixAt = now; x.epoch = d.e; rebuild(x, !!d.relay, false); }
+  else if (d.kind === "restart" && x.pc) refreshServers(x);
+  render();
+}
+/** One look at every direct connection. Returns true while any is being repaired. */
+function watchPeers() {
+  if (S.ended || S.leaving || !S.me || S.room.sfu) return false;
+  const now = Date.now(), online = navigator.onLine !== false, sigOk = signalling(), cam = S.camOn && S.local.getVideoTracks().length > 0;
+  const lost = []; let draw = false, busy = false;
+  for (const x of S.peers.values()) {
+    if (!together(x.info)) { if (x.w.phase !== "ok" || x.w.attempts) x.w = WD.watch(now); continue; }
+    const was = x.w.phase, wasCls = x.w.cls;
+    const { w, action: a } = WD.step(x.w, { now, state: stateOf(x), lead: !x.polite, relay: !!S.relay, online, signalling: sigOk, rand: Math.random() });
+    x.w = w;
+    if (a?.do === "restart") restart(x);
+    else if (a?.do === "rebuild") rebuild(x, a.relayOnly, true);
+    else if (a?.do === "giveUp") lost.push(x);
+    // Back after several repairs: sound only at first. Back at all: what is sent (and whether video is
+    // paused) is set again on the connection, and said again to the other person.
+    if (a?.do === "recovered" && a.audioOnly && !x.v.paused) { x.v = WD.pauseVideo(x.v, now, "repairs"); videoPaused(x, true, cam); }
+    else if (w.cls === "up" && wasCls !== "up") { tuneBitrate(); if (x.v.paused) sig(x, { lite: true }); }
+    const v = WD.video(x.v, { now, up: w.cls === "up", cam, kbps: x.kbps });
+    x.v = v.v;
+    if (v.action) videoPaused(x, v.action === "pause", cam);
+    if (w.phase !== was) draw = true;
+    if (w.phase === "repairing") busy = true;
+  }
+  if (lost.length) {
+    const one = lost.length === 1 ? lost[0] : null;
+    toast(`Couldn't reconnect you ${one ? `and ${one.info.name}` : `to ${lost.length} people`}. Check your internet connection, then choose Try again. If that doesn't help, leave and rejoin the meeting.`, "warn", 20000, `<button class="kb sm" data-retry="${one ? esc(one.info.id) : "all"}">Try again</button>`);
+  }
+  if (draw) render();
+  return busy;
+}
+// Camera video to one person is paused (their connection kept failing, or has no room for it) or back again.
+// Sound carries on. This never touches the camera or microphone themselves: those are the person's choice.
+function videoPaused(x, paused, cam) {
+  tuneBitrate();
+  sig(x, { lite: paused });
+  if (cam) toast(paused ? `Your video to ${x.info.name} is paused so the sound stays clear. It comes back by itself when the connection is steady.` : `Your video to ${x.info.name} is back.`, "", paused ? 7000 : 3000);
+  render();
+}
+/** The room's one timer: connections, the meeting's own connection, and (every few seconds) statistics. */
+function watchTick() {
+  if (S.ended || S.leaving) return;
+  const now = Date.now(), gap = now - (S.tickAt || now);
+  S.tickAt = now;
+  const busy = S.room.sfu ? watchSfu(now) : watchPeers();
+  const act = WD.socket({ now, open: signalling(), heardAt: S.heardAt || 0, probeAt: S.probeAt || 0, want: busy, gap });
+  if (act === "probe") { send({ t: "ping" }); S.probeAt = now; }
+  else if (act === "lost") { const ws = S.ws; try { ws.close(4100, "no answer"); } catch {} socketLost(ws, 4100); }
+  if (now - (S.statsAt || 0) >= WD.LIMITS.statsMs) { S.statsAt = now; pollStats(); }
+}
+/** Try again now: the network came back (everyone), or the person asked (one person, or everyone). */
+function retryNow(only) {
+  if (S.ended || S.leaving || !S.me) return;
+  if (S.retryTimer) { S.retries = 0; return connect(); } // the meeting's own connection was waiting to reconnect: go now
+  const now = Date.now();
+  if (!only && signalling()) { send({ t: "ping" }); S.probeAt = now; } // the network may have changed under a connection that looks open
+  for (const x of S.peers.values()) if ((!only || x === only) && together(x.info)) x.w = WD.kick(x.w, now);
+  if (!only && S.sfu) S.sfuW = WD.kick(S.sfuW, now);
+  watchTick(); render();
+}
+function netOffline() {
+  if (S.ended || S.leaving || !S.me) return;
+  S.offToast?.remove();
+  S.offToast = toast("You're offline. Check your Wi-Fi or mobile data. The meeting reconnects by itself when you're back online.", "warn", 0);
+}
+function netOnline() {
+  if (S.ended || S.leaving || !S.me) return;
+  if (S.offToast) { S.offToast.remove(); S.offToast = null; toast("You're back online. Reconnecting…", "", 4000); }
+  retryNow();
+}
+function retryClick(e) {
+  const b = e.target.closest?.("[data-retry]");
+  if (!b || S.ended || S.leaving) return;
+  const who = b.dataset.retry, x = S.peers.get(who);
+  b.closest(".kt")?.remove();
+  if (who === "all" || who === "townhall") retryNow(); else if (x) retryNow(x);
 }
 
 // ---------------------------------------------------------------- camera studio and backgrounds
@@ -542,16 +707,19 @@ async function setSpeaker(id) {
 }
 
 // Fewer people, more quality: share the uplink across everyone we send to.
+// The watchdog's part: camera video is not sent to someone it is paused for (x.v.paused); sound and shared
+// screens still are. The camera itself stays as the person set it.
 function tuneBitrate() {
   const n = Math.max(1, S.peers.size);
   const kbps = n <= 1 ? 1800 : n <= 3 ? 900 : n <= 6 ? 500 : 300;
   const scale = n <= 1 ? 1 : n <= 3 ? 1.5 : n <= 6 ? 2 : 3;
+  const paused = new Set([...S.peers.values()].filter((x) => x.pc && x.v.paused).map((x) => x.pc));
   for (const pc of pcs()) for (const s of pc.getSenders()) {
     if (s.track?.kind !== "video") continue;
     const isScreen = !!s.track && isMyScreenTrack(s.track);
     const p = s.getParameters(); if (!p.encodings?.length) p.encodings = [{}];
     p.encodings[0].maxBitrate = (isScreen ? Math.max(kbps * 1.5, 1200) : kbps) * 1000;
-    if (!isScreen) p.encodings[0].scaleResolutionDownBy = scale;
+    if (!isScreen) { p.encodings[0].scaleResolutionDownBy = scale; p.encodings[0].active = !paused.has(pc); }
     s.setParameters(p).catch(() => {});
   }
 }
@@ -597,7 +765,7 @@ function reconcileScreens(x) {
   for (const id of Object.keys(x.streams.screens)) if (!x.screenIds.includes(id)) delete x.streams.screens[id];
 }
 function announceScreens() {
-  for (const [id, x] of S.peers) if (x.pc) send({ t: "signal", to: id, data: { screenIds: myScreenIds() } });
+  for (const x of S.peers.values()) if (x.pc) sig(x, { screenIds: myScreenIds() });
   send({ t: "state", screen: S.screens.length });
 }
 // The Share button: start sharing, or (when already sharing) choose to add another screen or stop one.
@@ -650,7 +818,11 @@ function roomUi() {
   <div class="bar" id="bar"></div>`;
   $("#ttl").textContent = S.info.title;
   setInterval(() => { const s = Math.floor((Date.now() - S.joinedAt) / 1000); $("#clock") && ($("#clock").textContent = `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ":" : ""}${String(Math.floor(s / 60) % 60).padStart(Math.floor(s / 3600) ? 2 : 1, "0")}:${String(s % 60).padStart(2, "0")}`); }, 1000);
-  setInterval(pollStats, 4000);
+  // One timer watches every connection and reads their statistics; leaving stops it (cleanup).
+  S.tick = setInterval(watchTick, WD.LIMITS.tickMs);
+  window.addEventListener("offline", netOffline); window.addEventListener("online", netOnline);
+  document.addEventListener("click", retryClick);
+  if (navigator.onLine === false) netOffline();
   speakingLoop();
   window.addEventListener("resize", layoutGrid);
   document.addEventListener("keydown", (e) => {
@@ -753,7 +925,7 @@ function refreshRoom(before = {}, by) {
 }
 
 // ---------------------------------------------------------------- tiles and layout
-function tileFor(key, { name, stream, me, screen, mic, cam, hand, quality, vc, av }) {
+function tileFor(key, { name, stream, me, screen, mic, cam, hand, quality, vc, av, conn = "", lite = "" }) {
   let t = document.querySelector(`.tile[data-k="${key}"]`);
   if (!t) {
     t = document.createElement("div");
@@ -761,7 +933,14 @@ function tileFor(key, { name, stream, me, screen, mic, cam, hand, quality, vc, a
     t.dataset.k = key;
     // Always muted: sound comes from the dedicated audio sink, never the tile, so audio survives
     // every layout change. (The local tile would echo anyway.)
-    t.innerHTML = `<video autoplay playsinline muted></video><div class="av"><span></span></div><div class="name"><b></b></div><div class="flags"></div>`;
+    t.innerHTML = `<video autoplay playsinline muted></video><div class="av"><span></span></div><div class="name"><b></b></div><div class="flags"></div><div class="cx" role="status" hidden></div>`;
+  }
+  // The connection to this person, when the watchdog is repairing it or has stopped trying. Redrawn only
+  // when it changes, so a screen reader hears it once and the button keeps the keyboard's place.
+  const cx = t.querySelector(".cx");
+  if (cx.dataset.s !== conn) {
+    cx.dataset.s = conn; cx.hidden = !conn;
+    cx.innerHTML = conn === "fixing" ? `<span><i class="spinner"></i> Reconnecting…</span>` : conn === "lost" ? `<span>Connection lost</span><button class="kb sm" data-retry="${esc(key)}">Try again</button>` : "";
   }
   const v = t.querySelector("video");
   if (stream && v.srcObject !== stream) { v.srcObject = stream; v.play?.().catch(() => {}); }
@@ -771,7 +950,9 @@ function tileFor(key, { name, stream, me, screen, mic, cam, hand, quality, vc, a
   t.querySelector(".av span").textContent = initials(name);
   t.querySelector(".name b").textContent = screen ? (name.includes(" · screen ") ? name : `${name} is presenting`) : name + (me ? " (you)" : "");
   t.querySelector(".name").innerHTML = `${!screen && !mic ? ic("micOff") : ""}<b>${esc(screen ? (name.includes(" · screen ") ? name : `${name} is presenting`) : name + (me ? " (you)" : ""))}</b>${quality && quality !== "good" ? `<span class="q ${quality}" title="Connection is ${quality}"><i></i><i></i><i></i></span>` : ""}`;
-  t.querySelector(".flags").innerHTML = (!screen && hand ? `<span class="hand" aria-label="Hand raised">✋</span>` : "") + (!screen && av ? `<span class="fl" title="Appearing as a Kayak Avatar">${ic("avatar")} Avatar</span>` : "") + (!screen && vc ? `<span class="fl" title="Using the voice changer">${ic("voice")} Voice changed</span>` : "");
+  t.querySelector(".flags").innerHTML = (!screen && hand ? `<span class="hand" aria-label="Hand raised">✋</span>` : "")
+    + (lite === "theirs" ? `<span class="fl" title="Their video to you is paused while their connection recovers. It comes back by itself.">Audio only</span>` : lite === "mine" ? `<span class="fl" title="Your video to this person is paused so the sound stays clear. It comes back by itself.">Your video is paused</span>` : "")
+    + (!screen && av ? `<span class="fl" title="Appearing as a Kayak Avatar">${ic("avatar")} Avatar</span>` : "") + (!screen && vc ? `<span class="fl" title="Using the voice changer">${ic("voice")} Voice changed</span>` : "");
   return t;
 }
 
@@ -789,7 +970,8 @@ function render() {
   tiles.push(tileFor("me", { name: S.name, stream: S.local, me: true, mic: S.micOn, cam: S.camOn, hand: S.hand, vc: voiceOn(), av: S.avatar.on }));
   // A town hall shows up to 24 video tiles (people speaking or presenting first); everyone is still heard.
   const shown = S.room.sfu ? seen.sort(([a], [b]) => (b === S.loudest) - (a === S.loudest)).slice(0, 24) : seen;
-  for (const [id, x] of shown) tiles.push(tileFor(id, { name: x.info.name, stream: x.streams.cam, mic: x.info.mic, cam: x.info.cam, hand: x.info.hand, quality: x.quality, vc: x.info.vc, av: x.info.av }));
+  for (const [id, x] of shown) tiles.push(tileFor(id, { name: x.info.name, stream: x.streams.cam, mic: x.info.mic, cam: x.info.cam && !x.theirLite, hand: x.info.hand, quality: x.quality, vc: x.info.vc, av: x.info.av,
+    conn: S.room.sfu ? "" : x.w.phase === "repairing" ? "fixing" : x.w.phase === "gaveUp" ? "lost" : "", lite: x.theirLite && x.info.cam ? "theirs" : x.v.paused && S.camOn ? "mine" : "" }));
   drawBrBanner();
   const keep = new Set([...tiles, ...screens]);
   $$(".tile").forEach((t) => !keep.has(t) && t.remove());
@@ -1126,23 +1308,25 @@ function countUsage(pc, st, kind) {
 }
 function turnStop() {
   // Stop using the relay: reconnect directly (STUN only). People behind strict firewalls may lose video.
-  S.ice = [{ urls: ["stun:stun.cloudflare.com:3478"] }]; S.relay = false;
-  for (const x of S.peers.values()) if (x.pc) { try { x.pc.setConfiguration({ iceServers: S.ice, bundlePolicy: "max-bundle" }); x.pc.restartIce(); } catch {} }
+  S.ice = [{ urls: ["stun:stun.cloudflare.com:3478"] }]; S.relay = false; S.iceAt = Date.now();
+  for (const x of S.peers.values()) { x.relayOnly = false; if (x.pc) { try { x.pc.setConfiguration(pcConfig(x)); x.pc.restartIce(); } catch {} } }
   toast("Kayak's monthly relay allowance has been used, so this call now connects directly. If someone drops out, their network is blocking direct calls.", "warn", 12000);
 }
 async function pollStats() {
   try { if (S.sfu?.pc) countUsage(S.sfu.pc, await S.sfu.pc.getStats(), "sfu"); } catch {}
   if (Date.now() - S.usage.sent > 20000) { S.usage.sent = Date.now(); send({ t: "usage", turn: Math.round(S.usage.turn), sfu: Math.round(S.usage.sfu) }); }
   for (const x of S.peers.values()) {
-    if (!x.pc) continue;
+    if (!x.pc || x.w.cls !== "up") continue; // nothing to measure on a connection that is not up
     try {
-      const st = await x.pc.getStats();
-      if (S.relay) countUsage(x.pc, st, "turn");
-      let rtt = null, lost = 0, recv = 0;
+      const pc = x.pc, st = await pc.getStats();
+      if (x.pc !== pc) continue;
+      if (S.relay) countUsage(pc, st, "turn");
+      let rtt = null, lost = 0, recv = 0, room = null;
       st.forEach((r) => {
-        if (r.type === "candidate-pair" && r.nominated && r.currentRoundTripTime != null) rtt = r.currentRoundTripTime * 1000;
+        if (r.type === "candidate-pair" && r.nominated && r.currentRoundTripTime != null) { rtt = r.currentRoundTripTime * 1000; if (r.availableOutgoingBitrate != null) room = r.availableOutgoingBitrate / 1000; }
         if (r.type === "inbound-rtp" && r.kind === "video") { lost += r.packetsLost || 0; recv += r.packetsReceived || 0; }
       });
+      x.kbps = room; // room to send to this person: the watchdog pauses camera video when there is next to none
       const loss = recv ? lost / (lost + recv) : 0;
       const q = (rtt != null && rtt > 400) || loss > 0.08 ? "poor" : (rtt != null && rtt > 200) || loss > 0.03 ? "fair" : "good";
       if (q !== x.quality) { x.quality = q; render(); }
@@ -1167,6 +1351,10 @@ async function leave() {
   endScreen("You left the meeting.");
 }
 function cleanup() {
+  // The watchdog stops with the meeting: its timer, a reconnection waiting its turn, and its listeners.
+  clearInterval(S.tick); clearTimeout(S.retryTimer); S.retryTimer = null;
+  window.removeEventListener("offline", netOffline); window.removeEventListener("online", netOnline); document.removeEventListener("click", retryClick);
+  S.offToast?.remove(); S.offToast = null;
   try { stopCamTracks(); } catch {}
   try { stopVoice(); } catch {}
   try { S.sfu?.pc.close(); } catch {}
@@ -1534,18 +1722,62 @@ async function setAvatar(on) {
 // To keep it smooth, you receive the voice of people with their mic on, and video from up to 24 people.
 const SFU_VIDEO = 24;
 const sfuApi = (path, body = {}) => api(`/api/sfu/${room}/${path}`, { method: "POST", body: JSON.stringify({ session: S.sfu.session, ticket: S.sfu.ticket, ...body }) });
-function sfuQ(fn) { S.sfu.q = S.sfu.q.then(fn).catch((e) => console.warn("town hall", e)); return S.sfu.q; }
-async function sfuStart() {
+// One thing at a time on the town hall connection. (A step queued for a connection the watchdog has since
+// replaced is dropped: it must not run against the new one.)
+function sfuQ(fn) { const f = S.sfu; f.q = f.q.then(() => (S.sfu === f ? fn() : null)).catch((e) => console.warn("town hall", e)); return f.q; }
+async function sfuStart(quiet = false) {
   if (S.sfu) return;
-  S.sfu = { q: Promise.resolve(), mids: new Map(), pending: new Map(), pub: new Map(), camSender: null, aSender: null, n: 0 };
+  const f = (S.sfu = { q: Promise.resolve(), mids: new Map(), pending: new Map(), pub: new Map(), camSender: null, aSender: null, n: 0 });
   const pc = new RTCPeerConnection({ iceServers: S.ice, bundlePolicy: "max-bundle" });
-  S.sfu.pc = pc;
-  pc.ontrack = (e) => { const mid = e.transceiver?.mid; const m = S.sfu.mids.get(mid); if (m) sfuAttach(m, e.track); else S.sfu.pending.set(mid, e.track); };
-  pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") toast("The town hall connection dropped. Rejoin to reconnect.", "warn", 0); };
-  await sfuQ(async () => { const r = await api(`/api/sfu/${room}/session`, { method: "POST", body: "{}" }); S.sfu.session = r.session; S.sfu.ticket = r.ticket; });
-  if (!S.sfu.session) return toast("Couldn't connect to the town hall. Rejoin to try again.", "warn", 0);
+  f.pc = pc;
+  pc.ontrack = (e) => { if (S.sfu !== f) return; const mid = e.transceiver?.mid; const m = f.mids.get(mid); if (m) sfuAttach(m, e.track); else f.pending.set(mid, e.track); };
+  await sfuQ(async () => { const r = await api(`/api/sfu/${room}/session`, { method: "POST", body: "{}" }); f.session = r.session; f.ticket = r.ticket; });
+  if (S.sfu !== f) return;
+  if (!f.session) return quiet ? undefined : toast("Couldn't connect to the town hall. Rejoin to try again.", "warn", 0);
   sfuPublish();
   for (const x of S.peers.values()) sfuSubscribe(x);
+}
+// The watchdog for the one town hall connection: the same ladder as a direct connection, with two steps.
+// First a new network path on the same session; then a clean new session, publishing and subscribing again
+// (everyone else is told the new session, so they pull from it). It watches a town hall that has carried
+// media; one that could not start at all keeps the message above.
+// NOT TESTED against Cloudflare Realtime: there is no account in the test environment. In particular,
+// whether the service answers an ICE-restart offer sent to "renegotiate" is not documented; if it does not,
+// the offer is taken back and the next step (a new session) follows.
+S.sfuW = WD.watch(Date.now());
+function watchSfu(now) {
+  const f = S.sfu;
+  if (!f || S.ended || S.leaving || !S.me) return false;
+  if (S.sfuW.phase === "ok" && !(f.session && f.pc.currentRemoteDescription)) { S.sfuW = WD.watch(now); return false; }
+  const was = S.sfuW.phase;
+  const { w, action: a } = WD.step(S.sfuW, { now, state: f.session ? (f.pc.signalingState === "closed" ? "closed" : f.pc.connectionState) : "none", lead: true, relay: false, online: navigator.onLine !== false, signalling: signalling(), rand: Math.random() });
+  S.sfuW = w;
+  if (a?.do === "restart") sfuRestart();
+  else if (a?.do === "rebuild") sfuRebuild();
+  else if (a?.do === "giveUp") toast("The town hall connection dropped and couldn't be restored. Check your internet connection, then choose Try again. If that doesn't help, leave and rejoin.", "warn", 0, `<button class="kb sm" data-retry="townhall">Try again</button>`);
+  else if (a?.do === "recovered") toast("You're back in the town hall.", "", 3000);
+  if (w.phase === "repairing" && was === "ok") toast("The town hall connection dropped. Reconnecting…", "warn", 5000);
+  return w.phase === "repairing";
+}
+function sfuRestart() {
+  return sfuQ(async () => {
+    const pc = S.sfu.pc;
+    try {
+      await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+      const r = await sfuApi("renegotiate", { sessionDescription: pc.localDescription });
+      if (r.sessionDescription?.type !== "answer") throw new Error("no answer to the restart");
+      await pc.setRemoteDescription(r.sessionDescription);
+    } catch (e) { try { if (pc.signalingState === "have-local-offer") await pc.setLocalDescription({ type: "rollback" }); } catch {} throw e; }
+  });
+}
+async function sfuRebuild() {
+  const old = S.sfu;
+  if (!old) return;
+  try { old.pc.close(); } catch {}
+  S.sfu = null;
+  for (const x of S.peers.values()) { x.streams = { screens: {} }; x.pulled = new Map(); x.sess = null; }
+  render();
+  await sfuStart(true);
 }
 function sfuAnnounce() {
   const name = (t) => S.sfu.pub.get(t?.id)?.name;
