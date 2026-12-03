@@ -72,6 +72,10 @@ async function person(first) {
   const email = `${first.toLowerCase()}.${tag}@acme.example`;
   const c = await client(browser, A, ch, `${first} Example`, email, "Acme", { errs });
   lastStep.set(c.secret, stepNow());
+  // Leave the workspace before signing out. Left open, it notices the session has ended at its next check
+  // (every four seconds) and goes to the sign-in page by itself, which collided with this helper going there
+  // (one run stopped at this line with "navigation aborted").
+  await c.page.goto(`${BASE}/download`);
   await api(c.page, "/api/auth/logout", "POST", {});
   await c.page.goto(`${BASE}/login`);
   return { email, id: c.id, secret: c.secret, own: c.page };
