@@ -7,55 +7,78 @@
 //
 // Security model: the remote site runs sandboxed with context isolation and no Node.js; it reaches
 // the app only through the small, typed bridge in preload.js, and only from Kayak's own origin.
-// Every other link opens in the person's browser. Camera, microphone and screen access are granted
-// to Kayak's origin only.
+// Every message from a page is checked twice before anything happens: who sent it (which window,
+// which address, the top page only) and what it contains (kind and size). Every other link opens in
+// the person's browser. Camera, microphone and screen access are granted to Kayak's origin only.
+// The app's own screens are served from kayak-app://ui, from a fixed list of files, with a content
+// security policy. The rules themselves are in guard.js; test/runtime.js checks them in a running app.
 const { app, BrowserWindow, Menu, Tray, ipcMain, shell, session, nativeTheme, nativeImage, globalShortcut,
-  desktopCapturer, systemPreferences, powerSaveBlocker, dialog, screen, Notification } = require("electron");
+  desktopCapturer, systemPreferences, powerSaveBlocker, dialog, screen, Notification, protocol } = require("electron");
 const path = require("path");
+const fs = require("fs");
 const { Store } = require("./store");
+const G = require("./guard");
+
+// Before anything else: the address the app's own screens are served from behaves like a secure web
+// origin (so their content security policy's 'self' means these files and nothing else).
+protocol.registerSchemesAsPrivileged([{ scheme: G.UI_SCHEME, privileges: { standard: true, secure: true } }]);
+
+// The installed app cannot be driven from outside: the fuses switch off Node.js debugging, and this
+// drops the command-line switches that would open Chromium's remote-control port on its pages.
+if (app.isPackaged) for (const s of ["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address", "remote-allow-origins"]) app.commandLine.removeSwitch(s);
 
 const store = new Store();
 // Each Meet account lives in its own storage partition, so accounts never see each other's sign-in.
 const PART = () => { const a = store.get("activeAccount"); return a && a !== "main" && (store.get("accounts") || []).some((x) => x.id === a) ? `persist:kayakmeet-${a}` : "persist:kayakmeet"; };
-const ORIGIN = String(store.policy.server || process.env.KAYAK_MEET_URL || "https://meet.kayaksa.com").replace(/\/+$/, "");
+// The server the window shows. Installed: Kayak's own, or another Kayak address from the policy file.
+// Run from source (a developer, or test/runtime.js): KAYAK_MEET_URL may point at a local copy of Meet.
+const ORIGIN = G.chooseOrigin([store.policy.server, app.isPackaged ? null : process.env.KAYAK_MEET_URL], G.MEET, app.isPackaged);
 // Kayak staff sign in through Kayak Internal's password + two-factor page. The desktop app is Meet only:
 // it shows those sign-in steps and the hand-back to Meet, and nothing else from Kayak Internal.
-const SSO_ORIGIN = String(store.policy.sso || "https://internal.kayaksa.com").replace(/\/+$/, "");
+const SSO_ORIGIN = G.chooseOrigin([store.policy.sso], G.SSO, app.isPackaged);
 const SSO_PATHS = /^\/(login|setup|welcome|sso\/meet)\/?$/;
 const isMac = process.platform === "darwin";
 const isWin = process.platform === "win32";
 const asset = (f) => path.join(__dirname, f);
+/** The same for every window the app opens: the page gets no Node.js, the bridge lives in a world of
+ *  its own, the operating system's sandbox is on, and none of the unsafe web switches are. */
+const WEB = { contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
+  webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, experimentalFeatures: false };
 
 if (!store.get("hardwareAcceleration")) app.disableHardwareAcceleration();
 app.setAppUserModelId("com.kayaksa.meet"); // Windows notifications and taskbar grouping
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
-app.setAsDefaultProtocolClient("kayakmeet");
+if (app.isPackaged) app.setAsDefaultProtocolClient("kayakmeet"); // a run from source would register the bare Electron program
 
 let win = null, tray = null, quitting = false, normalBounds = null, blocker = null;
 const meeting = { inMeeting: false, muted: false, camera: true, sharing: false, hand: false, title: "" };
 let pendingUrl = null;
 
 // ----------------------------------------------------------------------------- URLs and deep links
-function originOf(u) { try { return new URL(u).origin; } catch { return ""; } }
-const isKayak = (u) => originOf(u) === originOf(ORIGIN);
-const isSsoOrigin = (u) => originOf(u) === originOf(SSO_ORIGIN);
+const originOf = G.originOf;
+const isKayak = (u) => !!originOf(u) && originOf(u) === ORIGIN;
+const isSsoOrigin = (u) => !!originOf(u) && originOf(u) === SSO_ORIGIN;
 const isSsoStep = (u) => { try { return isSsoOrigin(u) && SSO_PATHS.test(new URL(u).pathname); } catch { return false; } };
 const inApp = (u) => isKayak(u) || isSsoStep(u);
 /** Anything else on Kayak Internal (its dashboard, documents…) never opens in the Meet window. A signed-in
- *  member who lands on Kayak Internal's dashboard is sent straight back to Meet through single sign-on. */
+ *  member who lands on Kayak Internal's dashboard is sent straight back to Meet through single sign-on.
+ *  A page can never send the window to one of the app's own screens either: only the app does that. */
 function steer(e, url) {
-  if (inApp(url) || url.startsWith("file://")) return false;
+  if (inApp(url)) return false;
   e.preventDefault();
   if (isSsoOrigin(url)) { const p = new URL(url).pathname; if (p === "/" || p.startsWith("/app")) { win.loadURL(`${SSO_ORIGIN}/sso/meet`); return true; } }
   openExternal(url);
   return true;
 }
+/** Web and mail links only (http, https, mailto), to the person's own browser or mail app. */
 function openExternal(u) {
-  try { const p = new URL(u).protocol; if (p === "https:" || p === "http:" || p === "mailto:") shell.openExternal(u); } catch {}
+  const safe = G.externalUrl(u);
+  if (safe) shell.openExternal(safe).catch(() => {});
+  return !!safe;
 }
 /** kayakmeet://join/abc-defg-hij?t=…  ·  kayakmeet://app  ·  https://meet.kayaksa.com/… */
 function routeFor(raw) {
-  if (!raw) return null;
+  if (!raw || typeof raw !== "string" || raw.length > 2048) return null;
   try {
     const u = new URL(raw);
     if (u.protocol === "kayakmeet:") {
@@ -87,20 +110,19 @@ function createWindow() {
     titleBarStyle: isMac ? "hiddenInset" : "hidden",
     trafficLightPosition: { x: 14, y: 14 },
     titleBarOverlay: isMac ? false : { color: "#0E2F3C", symbolColor: "#FFFFFF", height: 36 },
-    webPreferences: {
-      preload: asset("preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false,
-      webSecurity: true, spellcheck: store.get("spellcheck"), partition: PART(), backgroundThrottling: false,
-    },
+    webPreferences: { ...WEB, preload: asset("preload.js"), additionalArguments: [`--km-origin=${ORIGIN}`], spellcheck: store.get("spellcheck"), partition: PART(), backgroundThrottling: false },
   });
   const wc = win.webContents;
   wc.setUserAgent(`${wc.getUserAgent().replace(/Electron\/\S+\s?/, "")} KayakMeetDesktop/${app.getVersion()}`);
+  // New windows never open. A link to Meet or a sign-in step loads here; any other web link goes to the browser.
   wc.setWindowOpenHandler(({ url }) => { if (inApp(url)) { win.loadURL(url); } else openExternal(url); return { action: "deny" }; });
   wc.on("will-navigate", (e, url) => steer(e, url));
   wc.on("will-redirect", (e, url) => steer(e, url));
-  // Belt and braces: if a page still ends up on Kayak Internal outside the sign-in steps, return to Meet.
-  wc.on("did-navigate", (_e, url) => { if (isSsoOrigin(url) && !isSsoStep(url)) win.loadURL(`${ORIGIN}/app`); });
-  wc.on("did-fail-load", (_e, code, _desc, url, isMain) => { if (isMain && code !== -3 && !url.startsWith("file://")) win.loadFile(asset("offline.html"), { query: { back: url } }); });
-  wc.on("render-process-gone", () => win.loadFile(asset("offline.html"), { query: { back: `${ORIGIN}/app`, crashed: "1" } }));
+  // Belt and braces: if the window still ends up anywhere but Meet, a sign-in step or one of the app's
+  // own screens, it returns to Meet.
+  wc.on("did-navigate", (_e, url) => { if (!inApp(url) && !G.isUi(url)) win.loadURL(`${ORIGIN}/app`); });
+  wc.on("did-fail-load", (_e, code, _desc, url, isMain) => { if (isMain && code !== -3 && !G.isUi(url)) win.loadURL(G.uiUrl("offline.html", { back: String(url).slice(0, 2048) })); });
+  wc.on("render-process-gone", () => win.loadURL(G.uiUrl("offline.html", { back: `${ORIGIN}/app`, crashed: "1" })));
   win.on("page-title-updated", (e) => { if (isSsoOrigin(wc.getURL())) { e.preventDefault(); win.setTitle("Sign in · Meet by Kayak"); } });
   wc.on("did-finish-load", () => { if (isSsoStep(wc.getURL())) ssoChrome(wc); });
   win.once("ready-to-show", () => { if (!(store.get("startInBackground") && process.argv.includes("--hidden"))) win.show(); });
@@ -113,10 +135,11 @@ function createWindow() {
     if (store.get("closeToTray") && tray && !meeting.inMeeting) { e.preventDefault(); win.hide(); if (isMac) app.dock?.hide?.(); }
   });
   win.on("focus", () => setBadge(null));
+  win.on("closed", () => { win = null; });
   // A branded splash paints instantly while Meet loads; Meet replaces it as soon as its first page is ready.
   const first = pendingUrl || routeFor(process.argv.find((a) => a.startsWith("kayakmeet:"))) || `${ORIGIN}/app`;
   pendingUrl = null;
-  win.loadFile(asset("splash.html")).finally(() => win.loadURL(first));
+  win.loadURL(G.uiUrl("splash.html")).catch(() => {}).finally(() => win?.loadURL(first).catch(() => {}));
 }
 /** Kayak Internal's sign-in page has no desktop frame. Give it a slim Meet by Kayak bar that moves the
  *  window, leaves room for the window buttons, and offers a way back to Meet's own sign-in. */
@@ -134,7 +157,40 @@ function showWindow() {
   win.show(); win.focus();
 }
 
-// ----------------------------------------------------------------------------- permissions
+// ----------------------------------------------------------------------------- messages from pages
+/** The address of the page that sent a message, or "" unless it is the top page of its window. */
+function senderUrl(e) { try { const f = e.senderFrame; return f && f === e.sender.mainFrame ? String(f.url || "") : ""; } catch { return ""; } }
+const sentBy = (e, w) => !!w && !w.isDestroyed() && e.sender === w.webContents;
+/** Who may send what. Each kind of message is accepted from one kind of page in one window only. */
+const SENDERS = {
+  kayak: (e) => (sentBy(e, win) || sentBy(e, presentWin)) && isKayak(senderUrl(e)),      // Meet itself
+  screen: (e) => sentBy(e, win) && G.isUi(senderUrl(e)),                                 // the start-up and offline screens
+  settings: (e) => sentBy(e, settingsWin) && G.uiPage(senderUrl(e)) === "/settings.html",
+  picker: (e) => sentBy(e, picker) && G.uiPage(senderUrl(e)) === "/picker.html",
+};
+/** Checked before any message is read: the sender, then that everything sent is a few kilobytes of plain data. */
+const accepted = (who, e, args) => { try { return SENDERS[who](e) === true && G.small(args); } catch { return false; } };
+const handle = (channel, who, fn, refused = null) => ipcMain.handle(channel, (e, ...args) => (accepted(who, e, args) ? fn(e, ...args) : refused));
+const listen = (channel, who, fn) => ipcMain.on(channel, (e, ...args) => { if (accepted(who, e, args)) fn(e, ...args); });
+
+// ----------------------------------------------------------------------------- the app's own screens
+/** Start-up, offline, Settings and the screen-share picker are served from kayak-app://ui: a fixed list
+ *  of files in this folder (guard.js), each sent with a content security policy. */
+function serveUi(s) {
+  const none = () => new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
+  s.protocol.handle(G.UI_SCHEME, async (req) => {
+    const f = req.method === "GET" ? G.uiFile(req.url, __dirname) : null;
+    if (!f) return none();
+    try { return new Response(await fs.promises.readFile(f.file), { headers: { "content-type": f.type, "x-content-type-options": "nosniff", "content-security-policy": G.UI_CSP, "cache-control": "no-store" } }); }
+    catch { return none(); }
+  });
+}
+/** A window that shows one of the app's own screens stays on it: no navigation, no new windows. */
+function lockToUi(w) {
+  w.webContents.on("will-navigate", (e) => e.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+}
+
 // ----------------------------------------------------------------------------- downloads
 const downloads = [];
 const sendDl = () => win?.webContents.send("km:downloads");
@@ -143,7 +199,7 @@ function trackDownloads(s) {
   s.on("will-download", (_e, item, wc) => {
     if (!store.get("askDownload")) {
       const dir = app.getPath("downloads"); const base = item.getFilename().replace(/[\\/:*?"<>|]/g, "_"); const ext = path.extname(base), stem = path.basename(base, ext);
-      let target = path.join(dir, base); for (let i = 1; require("fs").existsSync(target) && i < 500; i++) target = path.join(dir, `${stem} (${i})${ext}`);
+      let target = path.join(dir, base); for (let i = 1; fs.existsSync(target) && i < 500; i++) target = path.join(dir, `${stem} (${i})${ext}`);
       item.setSavePath(target);
     }
     const d = { id: String(Date.now()) + Math.random().toString(36).slice(2, 6), name: item.getFilename(), total: item.getTotalBytes(), received: 0, state: "progressing", at: Date.now(), path: "", item };
@@ -156,21 +212,35 @@ function trackDownloads(s) {
     sendDl();
   });
 }
+// ----------------------------------------------------------------------------- permissions
+/** What Meet needs and nothing more: camera and microphone, screen sharing, notifications, full screen,
+ *  copying to the clipboard and choosing a speaker. Asked for by Meet's own pages only. */
+const PERMITTED = new Set(["media", "display-capture", "notifications", "fullscreen", "clipboard-sanitized-write", "speaker-selection"]);
 function hardenSession() {
+  // The app's own screens (Settings and the picker live in the default session) need no permission at all.
+  const own = session.defaultSession;
+  serveUi(own);
+  own.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+  own.setPermissionCheckHandler(() => false);
+  own.setDevicePermissionHandler(() => false);
+
   const s = session.fromPartition(PART());
+  serveUi(s);
   trackDownloads(s);
-  const ok = new Set(["media", "display-capture", "notifications", "fullscreen", "clipboard-sanitized-write", "speaker-selection"]);
   s.setPermissionRequestHandler(async (wc, permission, cb, details) => {
-    const from = details.requestingUrl || wc.getURL();
-    if (!isKayak(from) || !ok.has(permission)) return cb(false);
-    if (permission === "media" && isMac) {
-      const types = details.mediaTypes || [];
-      if (types.includes("video") && !(await systemPreferences.askForMediaAccess("camera"))) return cb(false);
-      if (types.includes("audio") && !(await systemPreferences.askForMediaAccess("microphone"))) return cb(false);
-    }
-    cb(true);
+    try {
+      // Both the page that asks and the page at the top of the window must be Meet.
+      const from = details?.requestingUrl || wc?.getURL() || "";
+      if (!wc || !isKayak(from) || !isKayak(wc.getURL()) || !PERMITTED.has(permission)) return cb(false);
+      if (permission === "media" && isMac) {
+        const types = details.mediaTypes || [];
+        if (types.includes("video") && !(await systemPreferences.askForMediaAccess("camera"))) return cb(false);
+        if (types.includes("audio") && !(await systemPreferences.askForMediaAccess("microphone"))) return cb(false);
+      }
+      cb(true);
+    } catch { cb(false); }
   });
-  s.setPermissionCheckHandler((_wc, permission, origin) => isKayak(origin) && ok.has(permission));
+  s.setPermissionCheckHandler((_wc, permission, origin, details) => isKayak(origin) && PERMITTED.has(permission) && (!details?.embeddingOrigin || isKayak(details.embeddingOrigin)));
   s.setDevicePermissionHandler(() => false); // no USB, serial or HID access for web content
   // Screen sharing: the operating system's own picker on macOS 15+, Kayak's picker everywhere else.
   s.setDisplayMediaRequestHandler((req, cb) => {
@@ -182,7 +252,7 @@ function hardenSession() {
         if (!src) return cb({});
         cb({ video: src, audio: choice.audio && isWin ? "loopback" : undefined });
         if (store.get("miniOnShare")) setMini(true);
-      });
+      }).catch(() => cb({}));
     });
   }, { useSystemPicker: true });
   applyProxy(s);
@@ -197,31 +267,33 @@ function applyProxy(s = session.fromPartition(PART())) {
 }
 
 // ----------------------------------------------------------------------------- screen-share picker
-let picker = null;
+let picker = null, picked = null;
 function pickSource() {
   return new Promise((resolve) => {
     if (picker) { picker.focus(); return resolve(null); }
     picker = new BrowserWindow({
       parent: win, modal: true, width: 760, height: 560, resizable: false, minimizable: false, maximizable: false, show: false,
       title: "Share your screen", backgroundColor: "#0B2530", titleBarStyle: isMac ? "hiddenInset" : "default", autoHideMenuBar: true,
-      webPreferences: { preload: asset("ui-preload.js"), contextIsolation: true, sandbox: true },
+      webPreferences: { ...WEB, preload: asset("ui-preload.js") },
     });
+    lockToUi(picker);
     let done = false;
-    const finish = (v) => { if (done) return; done = true; resolve(v); picker?.close(); };
-    ipcMain.handleOnce("km:pick", (_e, v) => { finish(v && typeof v.id === "string" ? { id: v.id, audio: !!v.audio } : null); return true; });
-    picker.on("closed", () => { ipcMain.removeHandler("km:pick"); picker = null; finish(null); });
-    picker.loadFile(asset("picker.html"));
-    picker.once("ready-to-show", () => picker.show());
+    const finish = (v) => { if (done) return; done = true; picked = null; resolve(v); if (picker && !picker.isDestroyed()) picker.close(); };
+    picked = finish;
+    picker.on("closed", () => { picker = null; finish(null); });
+    picker.loadURL(G.uiUrl("picker.html"));
+    picker.once("ready-to-show", () => picker?.show());
   });
 }
-ipcMain.handle("km:sources", async (e) => {
-  if (!fromLocal(e)) return [];
+// Only the picker window may list what is on the screens (the pictures show everything that is open),
+// and only it may say what to share: a screen or window the computer itself listed, sound on or off.
+handle("km:pick", "picker", (_e, v) => { picked?.(G.isObj(v) && typeof v.id === "string" && G.SOURCE_ID.test(v.id) ? { id: v.id, audio: v.audio === true } : null); return true; }, false);
+handle("km:sources", "picker", async () => {
   const list = await desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 320, height: 200 }, fetchWindowIcons: true });
   return list
     .filter((s) => !s.name.startsWith("Meet by Kayak"))
     .map((s) => ({ id: s.id, name: s.name, kind: s.id.startsWith("screen") ? "screen" : "window", thumb: s.thumbnail.toDataURL(), icon: s.appIcon ? s.appIcon.toDataURL() : null }));
-});
-ipcMain.handle("km:platform", () => ({ platform: process.platform, version: app.getVersion() }));
+}, []);
 
 // ----------------------------------------------------------------------------- mini window
 function setMini(on) {
@@ -365,23 +437,24 @@ function openSettings() {
   settingsWin = new BrowserWindow({
     width: 820, height: 620, minWidth: 640, minHeight: 480, title: "Settings", show: false, backgroundColor: "#F4F7F6",
     titleBarStyle: isMac ? "hiddenInset" : "default", autoHideMenuBar: true, parent: isMac ? undefined : win,
-    webPreferences: { preload: asset("ui-preload.js"), contextIsolation: true, sandbox: true },
+    webPreferences: { ...WEB, preload: asset("ui-preload.js") },
   });
-  settingsWin.loadFile(asset("settings.html"));
-  settingsWin.once("ready-to-show", () => settingsWin.show());
+  lockToUi(settingsWin);
+  settingsWin.loadURL(G.uiUrl("settings.html"));
+  settingsWin.once("ready-to-show", () => settingsWin?.show());
   settingsWin.on("closed", () => (settingsWin = null));
 }
-const fromLocal = (e) => (e.senderFrame?.url || "").startsWith("file://");
-const fromKayak = (e) => isKayak(e.senderFrame?.url || "");
-ipcMain.handle("km:settings:get", (e) => (fromLocal(e) ? { values: store.all, locked: store.locked(), platform: process.platform, version: app.getVersion(), server: ORIGIN } : null));
-ipcMain.handle("km:settings:set", (e, patch) => (fromLocal(e) ? store.set(patch) : null));
-ipcMain.handle("km:settings:reset", (e) => (fromLocal(e) ? store.reset() : null));
-ipcMain.handle("km:settings:clear", async (e) => { if (!fromLocal(e)) return false; const s = session.fromPartition(PART()); await s.clearCache(); return true; });
-ipcMain.handle("km:settings:signout", (e) => (fromLocal(e) ? signOut() : null));
-ipcMain.handle("km:update:check", (e) => (fromLocal(e) ? checkUpdates(true) : null));
-ipcMain.handle("km:openSettings", (e) => { if (fromLocal(e)) openSettings(); });
-ipcMain.handle("km:retry", (e, back) => { if (fromLocal(e)) win.loadURL(back && inApp(back) ? back : `${ORIGIN}/app`); });
-ipcMain.handle("km:openExternal", (e, url) => { if (fromLocal(e)) openExternal(url); });
+// The Settings window. What it sends is checked setting by setting in store.js (guard.js has the rules).
+handle("km:settings:get", "settings", () => ({ values: store.all, locked: store.locked(), platform: process.platform, version: app.getVersion(), server: ORIGIN }));
+handle("km:settings:set", "settings", (_e, patch) => (G.isObj(patch) ? store.set(patch) : store.all));
+handle("km:settings:reset", "settings", () => store.reset());
+handle("km:settings:clear", "settings", async () => { const s = session.fromPartition(PART()); await s.clearCache(); return true; }, false);
+handle("km:settings:signout", "settings", () => signOut());
+handle("km:update:check", "settings", () => { checkUpdates(true); });
+handle("km:openExternal", "settings", (_e, url) => openExternal(url), false);
+// The start-up and offline screens in the main window: try again (to Meet or a sign-in step only) and open Settings.
+handle("km:openSettings", "screen", () => { openSettings(); });
+handle("km:retry", "screen", (_e, back) => { const to = G.str(back, 2048); win?.loadURL(to && inApp(to) ? to : `${ORIGIN}/app`).catch(() => {}); });
 
 store.onChange((all, changed) => {
   if ("theme" in changed) nativeTheme.themeSource = all.theme;
@@ -393,23 +466,28 @@ store.onChange((all, changed) => {
   send("settings", pagePrefs());
 });
 function loginItem() {
-  app.setLoginItemSettings({ openAtLogin: store.get("openAtLogin"), openAsHidden: store.get("startInBackground"), args: store.get("startInBackground") ? ["--hidden"] : [] });
+  // Windows and macOS only. Starting hidden is asked for with --hidden, which Windows passes back at sign-in;
+  // macOS 13 and later (all this version of Electron runs on) has no way for an app to ask for it.
+  if (isMac || isWin) app.setLoginItemSettings({ openAtLogin: store.get("openAtLogin"), args: store.get("startInBackground") ? ["--hidden"] : [] });
 }
 const pagePrefs = () => { const a = store.all; return { joinMuted: a.joinMuted, joinCameraOff: a.joinCameraOff, dataSaver: a.dataSaver, notifications: a.notifications, notificationSound: a.notificationSound, quietDuringMeetings: a.quietDuringMeetings, meetingReminderMinutes: a.meetingReminderMinutes, confirmLeave: a.confirmLeave }; };
 
 // ----------------------------------------------------------------------------- bridge from the page
-ipcMain.handle("km:prefs", (e) => (fromKayak(e) ? pagePrefs() : null));
-ipcMain.on("km:badge", (e, n) => { if (fromKayak(e) && Number.isFinite(n)) setBadge(n); });
-ipcMain.on("km:attention", (e) => { if (fromKayak(e) && win && !win.isFocused()) { win.flashFrame(true); if (isMac) app.dock?.bounce?.("informational"); } });
-ipcMain.on("km:notify", (e, n) => {
-  if (!fromKayak(e) || !store.get("notifications") || !Notification.isSupported()) return;
-  if (meeting.inMeeting && store.get("quietDuringMeetings") && n?.kind !== "meeting") return;
-  const note = new Notification({ title: String(n?.title || "Meet by Kayak").slice(0, 120), body: String(n?.body || "").slice(0, 300), silent: !store.get("notificationSound") });
-  note.on("click", () => { showWindow(); if (n?.path && typeof n.path === "string" && n.path.startsWith("/")) win.loadURL(ORIGIN + n.path); });
+// Everything below comes from Meet's own page (the "kayak" sender) and from no other.
+handle("km:prefs", "kayak", () => pagePrefs());
+listen("km:badge", "kayak", (_e, n) => { if (typeof n === "number" && Number.isFinite(n)) setBadge(n); });
+listen("km:attention", "kayak", () => { if (win && !win.isFocused()) { win.flashFrame(true); if (isMac) app.dock?.bounce?.("informational"); } });
+listen("km:notify", "kayak", (_e, n) => {
+  if (!G.isObj(n) || !store.get("notifications") || !Notification.isSupported()) return;
+  if (meeting.inMeeting && store.get("quietDuringMeetings") && n.kind !== "meeting") return;
+  const words = (v, max, or) => (typeof v === "string" && v ? v : or).slice(0, max);
+  const to = G.appPath(n.path, ORIGIN); // a click may only open a page on Kayak's own server
+  const note = new Notification({ title: words(n.title, 120, "Meet by Kayak"), body: words(n.body, 300, ""), silent: !store.get("notificationSound") });
+  note.on("click", () => { showWindow(); if (to) win?.loadURL(to).catch(() => {}); });
   note.show();
 });
-ipcMain.on("km:meeting", (e, s) => {
-  if (!fromKayak(e) || !s || typeof s !== "object") return;
+listen("km:meeting", "kayak", (_e, s) => {
+  if (!G.isObj(s)) return;
   const was = meeting.inMeeting, wasSharing = meeting.sharing;
   for (const k of ["inMeeting", "muted", "camera", "sharing", "hand"]) if (typeof s[k] === "boolean") meeting[k] = s[k];
   if (typeof s.title === "string") meeting.title = s.title.slice(0, 80);
@@ -419,92 +497,115 @@ ipcMain.on("km:meeting", (e, s) => {
   win?.setTitle(meeting.inMeeting ? `${meeting.title || "Meeting"} · Meet by Kayak` : "Meet by Kayak");
   buildMenus();
 });
-ipcMain.on("km:mini", (e, on) => { if (fromKayak(e)) setMini(!!on); });
+listen("km:mini", "kayak", (_e, on) => setMini(on === true));
 
 // ----------------------------------------------------------------------------- in-app Settings bridge (Meet's own Settings page)
 const pub = (d) => ({ id: d.id, name: d.name, total: d.total, received: d.received, state: d.state, at: d.at });
-const findDl = (id) => downloads.find((d) => d.id === String(id));
+const findDl = (id) => (typeof id === "string" && id.length <= 40 ? downloads.find((d) => d.id === id) : null);
 let updState = { text: "", ready: false };
 function updStatus(text, extra = {}) { updState = { ...updState, text, ...extra }; win?.webContents.send("km:update", updState); }
-ipcMain.handle("km:app:info", (e) => (fromKayak(e) ? {
+handle("km:app:info", "kayak", () => ({
   version: app.getVersion(), platform: process.platform, autoUpdate: store.get("autoUpdate"), updateChannel: store.get("updateChannel"), locked: store.locked(),
   launchAtLogin: store.get("openAtLogin"), closeToTray: store.get("closeToTray"), askDownload: store.get("askDownload"), downloadDir: app.getPath("downloads"),
   updateStatus: updState.text, updateReady: updState.ready,
-} : null));
-ipcMain.handle("km:app:set", (e, patch) => {
-  if (!fromKayak(e) || !patch || typeof patch !== "object") return null;
+}));
+handle("km:app:set", "kayak", (_e, patch) => {
+  if (!G.isObj(patch)) return null;
   const map = { launchAtLogin: "openAtLogin", closeToTray: "closeToTray", askDownload: "askDownload", autoUpdate: "autoUpdate", updateChannel: "updateChannel" };
-  const out = {}; for (const [k, v] of Object.entries(patch)) if (map[k]) out[map[k]] = k === "updateChannel" ? (v === "beta" ? "beta" : "latest") : !!v;
-  const r = store.set(out); if ("openAtLogin" in out) loginItem(); if ("updateChannel" in out && updater) { updater.channel = out.updateChannel; updater.allowPrerelease = out.updateChannel === "beta"; }
+  const out = {}; for (const [k, v] of Object.entries(patch)) if (Object.prototype.hasOwnProperty.call(map, k)) out[map[k]] = k === "updateChannel" ? (v === "beta" ? "beta" : "latest") : v === true;
+  const r = store.set(out); if ("openAtLogin" in out) loginItem(); if ("updateChannel" in out && updater) setChannel(updater, out.updateChannel);
   return r;
 });
-ipcMain.handle("km:app:update", (e, op) => {
-  if (!fromKayak(e)) return null;
+handle("km:app:update", "kayak", (_e, op) => {
   if (op === "install") { if (updState.ready && updater) { quitting = true; updater.quitAndInstall(); } return null; }
+  if (op !== "check") return null;
   if (!app.isPackaged) return { status: "Updates are checked in the installed app only." };
   updStatus("Checking for updates…"); checkUpdates(true, true); return { status: "Checking for updates…" };
 });
-ipcMain.handle("km:app:zoom", (e, dir) => {
-  if (!fromKayak(e)) return 1;
-  const wc = e.sender; const z = dir === "reset" ? 1 : Math.max(0.5, Math.min(2, Math.round((wc.getZoomFactor() + (dir === "in" ? 0.1 : -0.1)) * 10) / 10));
+handle("km:app:zoom", "kayak", (e, dir) => {
+  const wc = e.sender;
+  if (dir !== "in" && dir !== "out" && dir !== "reset") return wc.getZoomFactor();
+  const z = dir === "reset" ? 1 : Math.max(0.5, Math.min(2, Math.round((wc.getZoomFactor() + (dir === "in" ? 0.1 : -0.1)) * 10) / 10));
   wc.setZoomFactor(z); return z;
-});
-ipcMain.handle("km:app:downloads", (e, op, id) => {
-  if (!fromKayak(e)) return null;
+}, 1);
+handle("km:app:downloads", "kayak", (_e, op, id) => {
   const d = id != null ? findDl(id) : null;
   if (op === "list") return downloads.map(pub);
-  if (op === "open" && d?.state === "completed") return shell.openPath(d.path);
+  // "Open" hands a finished document, picture or recording to the computer. Anything that could run
+  // (a program, a script, an installer) is shown in its folder instead: a page never starts one.
+  if (op === "open" && d?.state === "completed") return G.opensDirectly(d.path) ? shell.openPath(d.path) : shell.showItemInFolder(d.path);
   if (op === "show" && d?.path) return shell.showItemInFolder(d.path);
   if (op === "cancel" && d?.item) return d.item.cancel();
   if (op === "clear") { for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== "progressing") downloads.splice(i, 1); sendDl(); }
   return null;
 });
-ipcMain.handle("km:app:accounts", async (e, op, a, b) => {
-  if (!fromKayak(e)) return null;
+handle("km:app:accounts", "kayak", async (_e, op, a, b) => {
   const list = (store.get("accounts") || []).filter((x) => x && typeof x.id === "string");
   const all = () => ({ active: store.get("activeAccount") || "main", accounts: [{ id: "main", label: store.get("mainLabel") || "Main account" }, ...list] });
   const relaunch = () => { quitting = true; app.relaunch(); app.exit(0); };
+  const label = (v, or) => (typeof v === "string" && v ? v : or).slice(0, 40);
+  const known = typeof a === "string" && G.ACCOUNT_ID.test(a) && list.some((x) => x.id === a); // an account this app made, never a name a page supplies
   if (op === "list") return all();
-  if (op === "add" && list.length < 4) { const id = Math.random().toString(36).slice(2, 10); store.set({ accounts: [...list, { id, label: String(a || "Account").slice(0, 40) }], activeAccount: id }); relaunch(); }
-  if (op === "switch" && (a === "main" || list.some((x) => x.id === a))) { store.set({ activeAccount: a }); relaunch(); }
-  if (op === "rename") { if (a === "main") store.set({ mainLabel: String(b || "").slice(0, 40) || "Main account" }); else store.set({ accounts: list.map((x) => (x.id === a ? { ...x, label: String(b || "").slice(0, 40) || x.label } : x)) }); }
-  if (op === "remove" && a !== "main" && a !== store.get("activeAccount")) { const s = session.fromPartition(`persist:kayakmeet-${a}`); await s.clearStorageData().catch(() => {}); await s.clearCache().catch(() => {}); store.set({ accounts: list.filter((x) => x.id !== a) }); }
+  if (op === "add" && list.length < 4) { const id = Math.random().toString(36).slice(2, 10); store.set({ accounts: [...list, { id, label: label(a, "Account") }], activeAccount: id }); relaunch(); }
+  if (op === "switch" && (a === "main" || known)) { store.set({ activeAccount: a }); relaunch(); }
+  if (op === "rename") { if (a === "main") store.set({ mainLabel: label(b, "Main account") }); else if (known) store.set({ accounts: list.map((x) => (x.id === a ? { ...x, label: label(b, x.label) } : x)) }); }
+  if (op === "remove" && known && a !== store.get("activeAccount")) { const s = session.fromPartition(`persist:kayakmeet-${a}`); await s.clearStorageData().catch(() => {}); await s.clearCache().catch(() => {}); store.set({ accounts: list.filter((x) => x.id !== a) }); }
   return all();
 });
 // Present a meeting full screen on a second display (HDMI, AirPlay or Miracast extended display).
 let presentWin = null;
-ipcMain.handle("km:app:displays", (e) => {
-  if (!fromKayak(e)) return [];
+handle("km:app:displays", "kayak", () => {
   const mine = win ? screen.getDisplayMatching(win.getBounds()).id : null;
   return screen.getAllDisplays().filter((d) => d.id !== mine).map((d, i) => ({ id: d.id, label: d.label || `Display ${i + 2}`, width: d.size.width, height: d.size.height }));
-});
-ipcMain.handle("km:app:present", (e, displayId, room) => {
-  if (!fromKayak(e)) return false;
+}, []);
+handle("km:app:present", "kayak", (_e, displayId, room) => {
   if (presentWin) { presentWin.destroy(); presentWin = null; }
-  if (displayId == null || !/^[A-Za-z0-9-]{8,64}$/.test(String(room || ""))) return true;
-  const d = screen.getAllDisplays().find((x) => x.id === Number(displayId)); if (!d) return false;
+  if (displayId == null || typeof room !== "string" || !G.ROOM_ID.test(room)) return true;
+  const d = typeof displayId === "number" ? screen.getAllDisplays().find((x) => x.id === displayId) : null; if (!d) return false;
   presentWin = new BrowserWindow({ x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height, fullscreen: true, backgroundColor: "#0E2F3C", title: "Meet by Kayak - presenting",
-    webPreferences: { preload: asset("preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, partition: PART() } });
+    webPreferences: { ...WEB, preload: asset("preload.js"), additionalArguments: [`--km-origin=${ORIGIN}`], partition: PART() } });
+  // The second screen shows the meeting and nothing else: it never leaves Meet and never opens a window.
+  const stay = (ev, url) => { if (!isKayak(url)) ev.preventDefault(); };
   presentWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  presentWin.webContents.on("will-navigate", (ev, url) => { if (!isKayak(url)) ev.preventDefault(); });
+  presentWin.webContents.on("will-navigate", stay);
+  presentWin.webContents.on("will-redirect", stay);
   presentWin.webContents.on("before-input-event", (_ev, input) => { if (input.key === "Escape") { presentWin?.destroy(); presentWin = null; } });
   presentWin.on("closed", () => { presentWin = null; });
-  presentWin.loadURL(`${ORIGIN}/${room}?screen=1&name=${encodeURIComponent("Screen")}`);
+  presentWin.loadURL(`${ORIGIN}/${room}?screen=1&name=${encodeURIComponent("Screen")}`).catch(() => {});
   return true;
-});
-ipcMain.handle("km:app:openSettings", (e) => { if (fromKayak(e)) openSettings(); });
+}, false);
+handle("km:app:openSettings", "kayak", () => { openSettings(); });
 
 // ----------------------------------------------------------------------------- updates
+// An update is installed only if all of this holds:
+//  - it comes from Kayak's own download address over HTTPS (checked below, and bad certificates are refused);
+//  - Windows: the installer's signature is valid and names the publisher recorded when this copy was built
+//    (electron-updater checks it before running anything; the app refuses to update if no name is recorded);
+//  - macOS: the system's own updater accepts only an app signed by the same developer as this one;
+//  - it is newer than this copy. An older version is never installed, so a fixed fault cannot be brought back.
+// Releases can go to a share of people first (stagingPercentage in the update file): see RELEASE.md.
 let updater = null;
-function checkUpdates(manual = false, quiet = false) {
+function setChannel(u, name) {
+  u.channel = name === "beta" ? "beta" : "latest";
+  u.allowPrerelease = u.channel === "beta";
+  u.allowDowngrade = false; // choosing a channel switches this on inside electron-updater; switch it back off
+}
+async function checkUpdates(manual = false, quiet = false) {
   if (store.get("disableUpdates")) { if (quiet) updStatus("Updates are managed by your organisation."); return; }
   if (!manual && !store.get("autoUpdate")) return;
   if (!app.isPackaged) { if (manual) dialog.showMessageBox({ message: "Updates are checked in the installed app only." }); return; }
   try {
     if (!updater) {
-      updater = require("electron-updater").autoUpdater;
-      updater.channel = store.get("updateChannel") === "beta" ? "beta" : "latest";
-      updater.allowPrerelease = updater.channel === "beta";
+      const u = require("electron-updater").autoUpdater;
+      const problem = G.updateFeedProblem(await u.configOnDisk.value.catch(() => null), process.platform);
+      if (problem) {
+        const text = "This copy of Meet by Kayak can't check where its updates come from, so it won't install any. Please install it again from meet.kayaksa.com/download.";
+        updStatus(text); if (manual && !quiet) dialog.showMessageBox(settingsWin || win, { type: "warning", message: "Updates are off for this copy.", detail: text });
+        return;
+      }
+      updater = u;
+      setChannel(updater, store.get("updateChannel"));
+      updater.disableWebInstaller = true;
       updater.autoInstallOnAppQuit = true;
       updater.on("update-available", (info) => updStatus(`Downloading Meet by Kayak ${info.version}…`, { percent: 0 }));
       updater.on("download-progress", (p) => updStatus(`Downloading the update… ${Math.round(p.percent)}%`, { percent: p.percent }));
@@ -518,13 +619,16 @@ function checkUpdates(manual = false, quiet = false) {
       if (manual && !quiet) updater.once("update-not-available", () => dialog.showMessageBox(settingsWin || win, { message: "You have the latest version of Meet by Kayak." }));
       updater.on("error", (err) => { updStatus("Couldn't check for updates. Check your internet connection and try again."); if (manual && !quiet) dialog.showMessageBox(settingsWin || win, { type: "warning", message: "Could not check for updates.", detail: String(err?.message || err).slice(0, 300) }); });
     }
-    updater.checkForUpdates();
+    await updater.checkForUpdates();
   } catch (err) { console.error(err); }
 }
 
 // ----------------------------------------------------------------------------- lifecycle
+// For every page the app ever shows, whichever window it is in: no <webview>, and no new windows
+// unless the window's own rule (above) says where the link goes instead.
 app.on("web-contents-created", (_e, wc) => {
   wc.on("will-attach-webview", (e) => e.preventDefault());
+  wc.setWindowOpenHandler(() => ({ action: "deny" }));
 });
 app.whenReady().then(() => {
   nativeTheme.themeSource = store.get("theme");
