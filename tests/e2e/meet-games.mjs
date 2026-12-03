@@ -53,6 +53,10 @@ for (const kind of ["ttt", "snakes", "ludo", "flip", "rows", "estates", "words"]
   const id = await create(A, kind, "ai");
   await A.goto(`${BASE}/kayakers/${id}`);
   await A.waitForSelector("#tbStart", { timeout: 20000 });
+  // Start is sent over the table's live connection. Pressed before that is open, the page says "Reconnecting…
+  // try again in a moment" and nothing starts, so wait for the Live mark as a person would (a slow machine
+  // can draw the lobby first).
+  await A.waitForSelector('#kxStatus[data-s="on"]', { timeout: 20000 });
   ok((await A.$eval(".tb-brand small", (e) => e.textContent)).includes("Designed and developed by Kayak"), `${kind}: branded as Kayak's`);
   await shot(A, `g-${kind}-lobby`);
   await A.click("#tbStart");
@@ -82,7 +86,7 @@ const id = await create(A, "ttt", "team");
 await A.goto(`${BASE}/kayakers/${id}`); await R.goto(`${BASE}/kayakers/${id}`);
 await A.waitForSelector('[data-seat="p1"]'); await A.click('[data-seat="p1"]');
 await R.waitForSelector('[data-seat="p2"]'); await R.click('[data-seat="p2"]');
-await sleep(500); await A.selectOption("#tbAi", "0"); await A.click("#tbStart");
+await sleep(500); await A.waitForSelector('#kxStatus[data-s="on"]', { timeout: 20000 }); await A.selectOption("#tbAi", "0"); await A.click("#tbStart");
 await A.waitForSelector(".tc:not([disabled])");
 const seq = [[A, 0], [R, 3], [A, 1], [R, 4], [A, 2]];
 for (const [p, i] of seq) { await p.waitForSelector(`.tc[data-i="${i}"]:not([disabled])`, { timeout: 5000 }).catch(() => {}); await p.click(`.tc[data-i="${i}"]`); await sleep(400); }

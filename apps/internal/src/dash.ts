@@ -6,6 +6,7 @@ import { readJson, str } from "../../../packages/core/src/http";
 import { mailEnabled } from "../../../packages/core/src/mail";
 import { audit } from "../../../packages/core/src/session";
 import { Env, User, atLeast } from "./env";
+import { hub } from "./aihub";
 
 type V = { Bindings: Env; Variables: { user: User } };
 export const dash = new Hono<V>();
@@ -138,7 +139,7 @@ dash.get("/digital", async (c) => {
   const socials = socialsRow ? JSON.parse(socialsRow.value) : DEFAULT_SOCIALS;
   const integrations = [
     ["Email sending (Resend)", mailEnabled(env)],
-    ["Claude (Anthropic)", !!env.ANTHROPIC_API_KEY],
+    ["Claude (Anthropic)", (await hub(env)).has("anthropic")],
     ["Workers AI (speech, translation)", !!env.AI],
     ["Kayak Meet signing key", !!env.MEET_SIGNING_KEY],
     ["Website database", !!env.WWW_DB],

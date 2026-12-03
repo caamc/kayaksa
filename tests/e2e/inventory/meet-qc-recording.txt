@@ -1,0 +1,30 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+(setup) at least one part had been uploaded
+(setup) everyone sees the Recording notice
+a part larger than the part size is refused
+a part number of # is refused
+a part of the wrong size is refused straight away, with what to do about it
+a part sent after the recording was closed is refused as closed
+a part that was sent twice is counted once
+a recording can't be written to from another meeting
+a recording stopped before anything was uploaded is recorded as empty, not left open
+a smaller last part is accepted
+a very short recording (one small part) is saved
+closing it for the host is written to the audit log
+closing the tab while recording asks the host to confirm first
+ending the meeting for everyone saves the recording
+every part except the last is exactly # MiB
+finishing a recording that is already saved is harmless
+full parts are accepted
+no script errors
+only the host can start a recording
+only the host can upload recording parts
+starting a recording tells the browser the part size to use
+the Recording notice goes away for everyone else
+the host is told it was saved
+the recording is saved, whole
+the saved file in storage is the size the record says
+the saved file is a WebM video of the recorded size
+three full parts and a smaller last part are joined and saved
+what had been uploaded is kept as a recording
+what is left over goes up once, as the last part

@@ -21,7 +21,7 @@ export async function render(main, ctx) {
 
   main.innerHTML = String(html`<div class="page" style="max-width:none">
     <div class="page-head"><div class="stack-sm"><span class="eyebrow">Kayak AI</span><h1>Ask Kayak AI</h1><p class="lead">Drafting, research and review in Kayak's voice. Conversations are private to you. Check facts before anything leaves Kayak.</p></div></div>
-    ${providers.length ? "" : html`<div class="note warn"><b>No AI provider is connected yet.</b> An administrator needs to add ANTHROPIC_API_KEY, OPENAI_API_KEY or XAI_API_KEY as a GitHub secret and run the deploy workflow.</div>`}
+    ${providers.length ? "" : html`<div class="note warn"><b>No AI provider is connected yet.</b> A SuperAdmin can add a key in Settings, under AI connections. Or an administrator can add ANTHROPIC_API_KEY, OPENAI_API_KEY or XAI_API_KEY as a GitHub secret and run the deploy workflow.</div>`}
     <div class="chat">
       <aside class="chat-list"><div style="padding:12px"><a class="btn btn-primary btn-sm" href="#/ai" style="width:100%">${ico("plus")} New conversation</a></div><div class="items" id="convs"></div></aside>
       <section class="chat-main">

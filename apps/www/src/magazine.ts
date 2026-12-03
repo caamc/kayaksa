@@ -2,11 +2,17 @@
 // engines, screen readers and anyone without JavaScript); /assets/magazine.js turns the pages into a
 // book with turning pages.
 import { EDITION, NOTICE, type Story, type Edition } from "../content/editions/2026-11";
+import { EDITION as DEC_2026 } from "../content/editions/2026-12";
 import { exhibitHtml, cleanExhibit } from "./exhibit";
 export type { Edition };
 
 /** Issues built into the code. Later issues are drafted in the internal portal and stored in D1. */
 export const BUILT_IN: Record<string, Edition> = { [EDITION.id]: EDITION };
+/** Issues still being written. No public page serves these: an issue appears on the website only once it is
+ *  moved to BUILT_IN, or loaded into the portal and released there by the SuperAdmin. */
+export const DRAFTS: Record<string, Edition> = { [DEC_2026.id]: DEC_2026 };
+/** "Issue 02" → 2. The cover seal and the structured data both take the number from the label. */
+export const issueNumber = (E: Edition) => parseInt(String(E.issue).replace(/\D/g, ""), 10) || 1;
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 // Section colours and names follow the Confluence issue architecture in the Design & Visual Guidelines (10 · Confluence).
@@ -188,11 +194,12 @@ export function magazinePage(E: Edition, origin: string, opts: { preview?: boole
     <ol class="ag">${E.agenda.map((a) => `<li>${esc(a)}</li>`).join("")}</ol>
     <aside class="box"><b>Talk to us</b><p>Every situation is different. If any of these questions applies to you, our experts would be glad to talk it through. Write to <a href="mailto:advisory@kayaksa.com">advisory@kayaksa.com</a>.</p></aside>`, { label: `Your ${monthName(E)} agenda` });
 
-  // Notice
+  // Notice. The wording is the same for every issue; only the "as available on" date moves to the end of the period.
+  const asAt = E.period.split("–").pop()!.trim() || "25 October 2026";
   add("notice", `
     <span class="kick">Please read</span>
     <h2 class="h">Important notice</h2>
-    ${NOTICE.full.map((p) => `<p>${esc(p)}</p>`).join("")}
+    ${NOTICE.full.map((p) => `<p>${esc(p.replace("25 October 2026", asAt))}</p>`).join("")}
     <p class="small">© 2026 Kayak Strategic Advisors Private Limited. Confluence may be shared in full with attribution.</p>`, { label: "Important notice" });
 
   // Back cover
@@ -223,7 +230,7 @@ export function magazinePage(E: Edition, origin: string, opts: { preview?: boole
 <link rel="canonical" href="${origin}/confluence/${E.id}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:image" content="${origin}/assets/hero/cover-01-1024.webp"><meta property="og:type" content="article">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="preload" href="${A}/_shared/fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${A}/assets/magazine.css?v=4">${opts.preview ? `<meta name="robots" content="noindex,nofollow">` : ""}
-<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "PublicationIssue", name: title, issueNumber: "1", datePublished: E.published, description: desc, isPartOf: { "@type": "Periodical", name: "Confluence", publisher: { "@type": "Organization", name: "Kayak Strategic Advisors" } } }).replace(/</g, "\\u003c")}</script>
+<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "PublicationIssue", name: title, issueNumber: String(issueNumber(E)), datePublished: E.published, description: desc, isPartOf: { "@type": "Periodical", name: "Confluence", publisher: { "@type": "Organization", name: "Kayak Strategic Advisors" } } }).replace(/</g, "\\u003c")}</script>
 <script src="${A}/assets/magazine.js?v=4" defer></script></head>
 <body>${opts.preview ? `<div class="preview-flag">PREVIEW · NOT RELEASED · awaiting approval</div>` : ""}<a class="skip" href="#book">Skip to the magazine</a>
 <header class="mz-bar"><a class="mz-home" href="/insights" aria-label="Back to Confluence on kayaksa.com">${WM}</a><span class="mz-t"><b>Confluence</b> · ${esc(E.issue)} · ${esc(E.month)}</span>

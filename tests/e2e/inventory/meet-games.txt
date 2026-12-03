@@ -1,0 +1,36 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+estates: Kayak AI is playing
+estates: a colleague sees the same state
+estates: branded as Kayak's
+estates: moves are logged
+estates: you can take turns
+flip: Kayak AI is playing
+flip: a colleague sees the same state
+flip: branded as Kayak's
+flip: moves are logged
+flip: you can take turns
+ludo: Kayak AI is playing
+ludo: a colleague sees the same state
+ludo: branded as Kayak's
+ludo: moves are logged
+ludo: you can take turns
+rows: Kayak AI is playing
+rows: a colleague sees the same state
+rows: branded as Kayak's
+rows: moves are logged
+rows: you can take turns
+snakes: Kayak AI is playing
+snakes: a colleague sees the same state
+snakes: branded as Kayak's
+snakes: moves are logged
+snakes: you can take turns
+the hub lists ten games
+the winner shows on both screens
+ttt: a colleague sees the same state
+ttt: branded as Kayak's
+ttt: moves are logged
+ttt: you can take turns
+words: a colleague sees the same state
+words: branded as Kayak's
+words: moves are logged
+words: you can take turns
