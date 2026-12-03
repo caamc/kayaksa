@@ -10,7 +10,7 @@ import { audit } from "../../../packages/core/src/session";
 import { readJson, str, rateLimit } from "../../../packages/core/src/http";
 import { completeText, PROVIDERS, ProviderId } from "../../../packages/core/src/ai";
 import {
-  AI_USES, USE, USE_GROUPS, PLUGS, PLUG_KINDS, PlugKind, PlugEnv, PlugState, AiHub, loadPlugs, sealPlug, serving, plugged, hasKey, modelsFor,
+  AI_USES, USE, USE_GROUPS, PLUGS, PLUG_KINDS, PlugKind, PlugEnv, AiHub, loadPlugs, sealPlug, serving, plugged, hasKey, modelsFor,
   defaultModel, choiceProblem, fromPresence, presence,
 } from "../../../packages/core/src/aiplugs";
 import { Env, User } from "./env";
