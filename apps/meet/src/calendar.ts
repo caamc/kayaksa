@@ -11,17 +11,18 @@
 import { Hono } from "hono";
 import { seal, unseal, randomToken } from "../../../packages/core/src/crypto";
 import { auditFull } from "../../../packages/core/src/shield";
+import { meetUrl } from "../../../packages/core/src/site";
 import { needMember, currentMember, now, type Member } from "./auth";
 import type { Env } from "./env";
 
 type P = "microsoft" | "google";
-const MEET = "https://meet.kayaksa.com";
 const NAMES: Record<P, string> = { microsoft: "Outlook", google: "Google Calendar" };
 const STATE_COOKIE = "__Host-kcal_state";
 
 export const configured = (env: Env, p: P) => (p === "microsoft" ? !!(env.MS_CLIENT_ID && env.MS_CLIENT_SECRET) : !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET));
 const keyOf = (env: Env) => "cal:" + (env.MEET_SIGNING_KEY || "");
-const redirect = (p: P) => `${MEET}/calendar/callback/${p}`;
+// The address the provider sends people back to. It must be registered with the provider for each copy of Meet.
+const redirect = (env: Env, p: P) => `${meetUrl(env)}/calendar/callback/${p}`;
 const msBase = (env: Env) => `https://login.microsoftonline.com/${env.MS_TENANT || "organizations"}/oauth2/v2.0`;
 const MS_SCOPE = "offline_access openid email User.Read Calendars.ReadWrite";
 const G_SCOPE = "openid email https://www.googleapis.com/auth/calendar.events";
@@ -61,9 +62,9 @@ async function call(token: string, url: string, method = "GET", body?: unknown, 
 }
 
 // ------------------------------------------------------------------ Meet → calendar
-function eventFor(p: P, m: any) {
+function eventFor(env: Env, p: P, m: any) {
   const start = new Date(m.starts_at), end = new Date(+start + (m.duration_min || 30) * 60_000);
-  const link = `${MEET}/${m.id}`;
+  const link = `${meetUrl(env)}/${m.id}`;
   const text = `Join on Meet by Kayak: ${link}\n\nSign in with your Meet by Kayak account to join. Guests use the link the host sends them.`;
   if (p === "microsoft") return {
     subject: m.title, body: { contentType: "HTML", content: `<p>Join on <b>Meet by Kayak</b>: <a href="${link}">${link}</a></p><p>Sign in with your Meet by Kayak account to join. Guests use the link the host sends them.</p>` },
@@ -85,7 +86,7 @@ export async function pushMeeting(env: Env, meetingId: string) {
     const token = await access(env, l.member_id, p); if (!token) continue;
     const have: any = await env.DB.prepare("SELECT event_id FROM cal_events WHERE meeting_id = ? AND member_id = ? AND provider = ?").bind(meetingId, l.member_id, p).first();
     const base = p === "microsoft" ? "https://graph.microsoft.com/v1.0/me/events" : "https://www.googleapis.com/calendar/v3/calendars/primary/events";
-    const r = have ? await call(token, `${base}/${encodeURIComponent(have.event_id)}`, "PATCH", eventFor(p, m)) : await call(token, base, "POST", eventFor(p, m));
+    const r = have ? await call(token, `${base}/${encodeURIComponent(have.event_id)}`, "PATCH", eventFor(env, p, m)) : await call(token, base, "POST", eventFor(env, p, m));
     const eid = r.ok ? String(r.j.id || have?.event_id || "") : "";
     if (eid) await env.DB.prepare("INSERT INTO cal_events (meeting_id, member_id, provider, event_id, start_at) VALUES (?,?,?,?,?) ON CONFLICT(meeting_id, member_id, provider) DO UPDATE SET event_id = excluded.event_id, start_at = excluded.start_at")
       .bind(meetingId, l.member_id, p, eid, m.starts_at).run();
@@ -175,8 +176,8 @@ calPages.get("/connect/:p", async (c) => {
   if (!NAMES[p] || !configured(c.env, p)) return c.redirect("/app#calendar-unavailable");
   const state = randomToken(24);
   const u = p === "microsoft"
-    ? `${msBase(c.env)}/authorize?${new URLSearchParams({ client_id: c.env.MS_CLIENT_ID!, response_type: "code", redirect_uri: redirect(p), response_mode: "query", scope: MS_SCOPE, state, login_hint: m.email, prompt: "select_account" })}`
-    : `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: c.env.GOOGLE_CLIENT_ID!, response_type: "code", redirect_uri: redirect(p), scope: G_SCOPE, state, access_type: "offline", prompt: "consent", include_granted_scopes: "true", login_hint: m.email })}`;
+    ? `${msBase(c.env)}/authorize?${new URLSearchParams({ client_id: c.env.MS_CLIENT_ID!, response_type: "code", redirect_uri: redirect(c.env, p), response_mode: "query", scope: MS_SCOPE, state, login_hint: m.email, prompt: "select_account" })}`
+    : `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: c.env.GOOGLE_CLIENT_ID!, response_type: "code", redirect_uri: redirect(c.env, p), scope: G_SCOPE, state, access_type: "offline", prompt: "consent", include_granted_scopes: "true", login_hint: m.email })}`;
   return new Response(null, { status: 302, headers: { Location: u, "Set-Cookie": `${STATE_COOKIE}=${state}.${m.id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`, "Cache-Control": "no-store" } });
 });
 calPages.get("/callback/:p", async (c) => {
@@ -189,7 +190,7 @@ calPages.get("/callback/:p", async (c) => {
   if (!m || !NAMES[p] || !configured(c.env, p) || !state || state !== c.req.query("state") || mid !== m.id) return back("calendar-failed");
   const code = c.req.query("code"); if (!code) return back("calendar-cancelled");
   try {
-    const t = await exchange(c.env, p, { grant_type: "authorization_code", code, redirect_uri: redirect(p) });
+    const t = await exchange(c.env, p, { grant_type: "authorization_code", code, redirect_uri: redirect(c.env, p) });
     if (!t.refresh_token) return back("calendar-failed");
     let account = emailFromIdToken(t.id_token);
     if (!account && p === "microsoft") account = (await call(t.access_token, "https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName")).j.mail || null;

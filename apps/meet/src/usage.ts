@@ -25,7 +25,18 @@ export const LIMITS = {
   rtp_min: { limit: 95, reserve: 2, label: "Raw RTP export minutes", unit: "min", scale: 1 },
 } as const;
 export type Metric = keyof typeof LIMITS;
-interface UEnv { DB: D1Database; USAGE_CYCLE_DAY?: string }
+interface UEnv { DB: D1Database; USAGE_CYCLE_DAY?: string; USAGE_SHARE_PERCENT?: string }
+
+// Each copy of Meet counts its own use in its own database, but Cloudflare's allowance is for the whole
+// account. A staging copy on the same account is therefore given a small share (USAGE_SHARE_PERCENT, 5 to
+// 100), so the two together stay inside what is included. The variable can only lower a limit, never raise
+// one; a value that makes no sense gives the smallest share. Without it the limits above apply in full.
+export function share(env: { USAGE_SHARE_PERCENT?: string }): number {
+  if (env.USAGE_SHARE_PERCENT == null || String(env.USAGE_SHARE_PERCENT).trim() === "") return 1;
+  const n = Number(env.USAGE_SHARE_PERCENT);
+  return Number.isFinite(n) && n >= 5 && n <= 100 ? n / 100 : 0.05;
+}
+export const limitOf = (env: { USAGE_SHARE_PERCENT?: string }, m: Metric) => LIMITS[m].limit * share(env);
 
 /** The start of the current billing period (UTC). USAGE_CYCLE_DAY is the day of the month Cloudflare bills on. */
 export function period(env: UEnv, at = new Date()): string {
@@ -51,25 +62,25 @@ export async function add(env: UEnv, amounts: Partial<Record<Metric, number>>) {
 export async function allow(env: UEnv, metric: Metric, needed = 0, cached?: Record<Metric, number>) {
   const u = cached || (await read(env));
   const L = LIMITS[metric];
-  return u[metric] + needed < L.limit - L.reserve;
+  return u[metric] + needed < limitOf(env, metric) - L.reserve;
 }
 /** Which Realtime services may be used right now. */
 export async function gate(env: UEnv) {
   const u = await read(env);
-  const ok = (m: Metric) => u[m] < LIMITS[m].limit - LIMITS[m].reserve;
+  const ok = (m: Metric) => u[m] < limitOf(env, m) - LIMITS[m].reserve;
   return { usage: u, turn: ok("bytes"), sfu: ok("bytes") && ok("av_min") && ok("audio_min"), sfuVideo: ok("bytes") && ok("av_min"), recording: ok("rec_av_min") && ok("rec_audio_min"), rtp: ok("rtp_min") };
 }
 // A record in Kayak's audit log the first time a meter passes 80%, 90% and 100% in a period.
 async function alerts(env: UEnv) {
   const u = await read(env), p = period(env);
   for (const [k, L] of Object.entries(LIMITS)) {
-    const pct = (u[k as Metric] / L.limit) * 100;
+    const limit = limitOf(env, k as Metric), pct = (u[k as Metric] / limit) * 100;
     for (const level of [80, 90, 100]) if (pct >= level) {
       const r = await env.DB.prepare("INSERT OR IGNORE INTO usage_alerts (period, metric, level, at) VALUES (?,?,?,?)").bind(p, k, level, new Date().toISOString()).run();
-      if (r.meta.changes) await env.DB.prepare("INSERT INTO audit_log (at, user_id, action, detail) VALUES (?,?,?,?)").bind(new Date().toISOString(), null, "meet.usage.threshold", JSON.stringify({ period: p, metric: k, level, used: u[k as Metric], limit: L.limit })).run();
+      if (r.meta.changes) await env.DB.prepare("INSERT INTO audit_log (at, user_id, action, detail) VALUES (?,?,?,?)").bind(new Date().toISOString(), null, "meet.usage.threshold", JSON.stringify({ period: p, metric: k, level, used: u[k as Metric], limit })).run();
     }
   }
 }
 export function view(u: Record<Metric, number>, env: UEnv) {
-  return { period: period(env), meters: Object.entries(LIMITS).map(([k, L]) => ({ id: k, label: L.label, unit: L.unit, used: +(u[k as Metric] / L.scale).toFixed(k === "bytes" ? 2 : 0), limit: L.limit / L.scale, stopsAt: (L.limit - L.reserve) / L.scale, pct: Math.min(100, +((u[k as Metric] / L.limit) * 100).toFixed(1)), notUsed: k.startsWith("rec_") || k === "rtp_min" })) };
+  return { period: period(env), meters: Object.entries(LIMITS).map(([k, L]) => ({ id: k, label: L.label, unit: L.unit, used: +(u[k as Metric] / L.scale).toFixed(k === "bytes" ? 2 : 0), limit: limitOf(env, k as Metric) / L.scale, stopsAt: (limitOf(env, k as Metric) - L.reserve) / L.scale, pct: Math.min(100, +((u[k as Metric] / limitOf(env, k as Metric)) * 100).toFixed(1)), notUsed: k.startsWith("rec_") || k === "rtp_min" })) };
 }

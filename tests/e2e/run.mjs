@@ -5,6 +5,12 @@
 //   npm run e2e -- --list               the suites, and what each covers
 //   npm run e2e -- --keep               leave the worker running afterwards (for looking around)
 //   npm run e2e -- --shots <folder>     keep screenshots
+//   npm run e2e -- meet-qc-room --pin   after a passing run, record the checks each suite made
+//
+// Every check a suite makes is pinned by name in tests/e2e/inventory/<suite>.txt. A run in which a pinned
+// check did not happen fails, even if everything that did run passed: removing or renaming a check has to
+// be re-pinned (--pin) in the same change, where the difference is there for a reviewer to read. New
+// checks are reported and do not fail the run.
 //
 // Every run starts clean: a new local database (all migrations applied, then the two seeded meetings the
 // suites use), empty local storage, and a signing key made up for this run. Nothing here reads a real
@@ -18,9 +24,11 @@ import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import crypto from "node:crypto";
+import { namesIn, tally, compare, read as pinnedFor, pin } from "./lib/inventory.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MEET = join(ROOT, "apps/meet");
+const INVENTORY = join(ROOT, "tests/e2e/inventory");
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
 
 // Suites in the order they run. Each prints PASS/FAIL lines and exits non-zero when anything failed.
@@ -47,6 +55,7 @@ if (has("--list")) { for (const [n, what] of SUITES) console.log(`${n.padEnd(20)
 const PORT = Number(flag("--port") || process.env.MEET_PORT || 8704);
 const SHOTS = flag("--shots") || process.env.SHOTS || "";
 const KEEP = has("--keep");
+const PIN = has("--pin");
 const wanted = args.filter((a) => !a.startsWith("-"));
 const unknown = wanted.filter((w) => !SUITES.some(([n]) => n === w));
 if (unknown.length) { console.error(`No such suite: ${unknown.join(", ")}. Try --list.`); process.exit(2); }
@@ -145,11 +154,25 @@ for (const [name] of suites) {
   });
   // The suites mark each check "PASS …" / "FAIL …" or "✓ …" / "✗ …".
   const pass = (r.out.match(/^\s*(?:PASS |✓ )/gm) || []).length, fail = (r.out.match(/^\s*(?:FAIL |✗ )/gm) || []).length;
+  // Against the pinned list. Only a suite that ran to its end can be said to have dropped a check:
+  // one that stopped early has failed already, and what it did not reach is not news.
+  const seen = tally(namesIn(r.out)), pinned = pinnedFor(INVENTORY, name);
+  const inv = pinned ? compare(pinned, seen) : { missing: [], added: [] };
+  const missing = r.code === 0 && !PIN ? inv.missing : [];
   // A suite that stops early (a crash, a missing element) has failed, whatever it printed before that.
-  const outcome = r.code === 0 && !fail ? "PASS" : "FAIL";
-  results.push({ name, outcome, pass, fail, exit: r.code, seconds: Math.round((Date.now() - started) / 1000), failed: (r.out.match(/^\s*(?:FAIL |✗ ).*/gm) || []).map((l) => l.trim().replace(/^(?:FAIL|✗)\s+/, "").slice(0, 300)) });
+  const outcome = r.code === 0 && !fail && !missing.length ? "PASS" : "FAIL";
+  const repinned = PIN && r.code === 0 && !fail;
+  if (repinned) pin(INVENTORY, name, seen);
+  results.push({ name, outcome, pass, fail, exit: r.code, seconds: Math.round((Date.now() - started) / 1000), failed: (r.out.match(/^\s*(?:FAIL |✗ ).*/gm) || []).map((l) => l.trim().replace(/^(?:FAIL|✗)\s+/, "").slice(0, 300)),
+    pinned: pinned ? [...pinned.values()].reduce((a, n) => a + n, 0) : null, missing, unpinned: pinned ? inv.added : [] });
   writeFileSync(join(RUN, `${name}.log`), r.out);
-  console.log(`   ${outcome}: ${pass} passed, ${fail} failed${r.code && !fail ? ` (stopped early, exit ${r.code})` : ""}, ${results.at(-1).seconds} s\n`);
+  console.log(`   ${outcome}: ${pass} passed, ${fail} failed${r.code && !fail ? ` (stopped early, exit ${r.code})` : ""}, ${results.at(-1).seconds} s`);
+  if (missing.length) console.log(`   MISSING: ${missing.length} pinned check${missing.length === 1 ? "" : "s"} did not run:\n${missing.map((m) => `     - ${m}`).join("\n")}\n   If that is intended, run this suite again with --pin and commit tests/e2e/inventory/${name}.txt.`);
+  if (repinned) console.log(`   Pinned ${pass} check${pass === 1 ? "" : "s"} in tests/e2e/inventory/${name}.txt${pinned && (inv.missing.length || inv.added.length) ? ` (${inv.added.length} new, ${inv.missing.length} gone)` : ""}.`);
+  else if (PIN) console.log("   Not pinned: the suite did not pass.");
+  else if (!pinned) console.log("   No pinned list for this suite yet (--pin makes one).");
+  else if (inv.added.length) console.log(`   ${inv.added.length} check${inv.added.length === 1 ? " is" : "s are"} not pinned yet. Pin with --pin once reviewed.`);
+  console.log("");
 }
 
 const total = results.reduce((a, r) => ({ pass: a.pass + r.pass, fail: a.fail + r.fail }), { pass: 0, fail: 0 });
@@ -158,6 +181,8 @@ writeFileSync(join(RUN, "results.json"), JSON.stringify({ at: new Date().toISOSt
 console.log("Suite".padEnd(22) + "Outcome  Passed  Failed  Time");
 for (const r of results) console.log(r.name.padEnd(22) + r.outcome.padEnd(9) + String(r.pass).padStart(6) + String(r.fail).padStart(8) + String(r.seconds).padStart(5) + " s");
 console.log(`\n${total.pass} checks passed, ${total.fail} failed, in ${results.length} suite${results.length === 1 ? "" : "s"}. ${bad.length ? "FAILED: " + bad.map((r) => r.name).join(", ") : "All suites passed."}`);
+const gone = results.reduce((a, r) => a + r.missing.length, 0), fresh = results.reduce((a, r) => a + r.unpinned.length, 0);
+console.log(`Pinned checks that did not run: ${gone}. Checks not pinned yet: ${fresh}.`);
 console.log(`Logs: ${RUN}`);
 if (KEEP) {
   // Stay up until Ctrl+C, so the worker (and this run's database) can be looked at.

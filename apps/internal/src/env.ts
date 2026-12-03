@@ -28,6 +28,11 @@ export interface Env extends AiEnv, MailEnv {
   SITE_URL: string; // https://internal.kayaksa.com
   LEARN_URL?: string;
   AI_DAILY_MESSAGE_LIMIT?: string;
+  // Set only on a staging copy (wrangler.staging.jsonc); production runs on the defaults. See packages/core/src/site.ts.
+  ENVIRONMENT?: string; // "staging": ribbon on every page, no email without MAIL_ONLY_TO
+  MEET_URL?: string; // where Meet lives, for invitation links and the single sign-on hand-off
+  INTERNAL_URL?: string; // this portal's address as security alert emails link to it
+  MAIL_ONLY_TO?: string; // the only addresses and @domains email may go to (packages/core/src/mail.ts)
 }
 
 export type Role = "superadmin" | "admin" | "editor" | "employee";

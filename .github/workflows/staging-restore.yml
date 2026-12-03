@@ -1,0 +1,123 @@
+# Restore rehearsal on STAGING. Puts a staging database back to an earlier moment (Cloudflare D1 Time Travel)
+# and reports how long that took. Runbook: docs/meet/migrations.md, "The restore rehearsal".
+#
+# The owner's rule, word for word:
+#   "ALL DEPLOYMENTS MUST ALWAYS BE MANUAL. NO AUTOMATIC DEPLOYMENTS UNDER ANY CIRCUMSTANCES."
+# This workflow has one trigger, workflow_dispatch. It runs only when a person presses "Run workflow".
+#
+# A restore overwrites the database in place: everything written after the chosen moment is gone. That is
+# why this rehearsal exists only for staging. The database is picked from a list of two staging names, the
+# guard refuses any name that does not end in "-staging", and the only secrets read are the two staging
+# ones. There is no way to point this workflow at a production database.
+#
+# The logs are public. Nothing here prints a key or a row of data: only row counts, times and the restore
+# points (which are of no use to anyone without the Cloudflare token).
+name: Staging restore rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "restore staging" to confirm. Later changes in that staging database are lost.'
+        required: true
+        type: string
+      database:
+        description: "Which staging database to put back"
+        required: true
+        type: choice
+        default: "kayaksa-meet-staging"
+        options: ["kayaksa-meet-staging", "kayaksa-internal-staging"]
+      moment:
+        description: "The moment to go back to, in UTC, like 2026-12-05T09:30:00Z. Or a restore point printed by an earlier run, to undo that run."
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The only two secrets this workflow reads. wrangler expects them under these two variable names.
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STAGING_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_STAGING_ACCOUNT_ID }}
+  WRANGLER_SEND_METRICS: "false"
+  IN_CONFIRM: ${{ inputs.confirm }}
+  IN_DB: ${{ inputs.database }}
+  IN_MOMENT: ${{ inputs.moment }}
+
+jobs:
+  restore:
+    name: Restore a staging database (by hand)
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Confirm, and guard the name
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          [ "$EVENT" = "workflow_dispatch" ] || { echo "::error::The restore rehearsal is started by hand only."; exit 1; }
+          [ "$IN_CONFIRM" = "restore staging" ] || { echo "::error::Type the words: restore staging"; exit 1; }
+          node scripts/staging-guard.mjs workflow .github/workflows/staging-restore.yml
+          node scripts/staging-guard.mjs names "$IN_DB"
+          # Either a time in UTC or a restore point (letters, digits and dashes). Nothing else is accepted.
+          if [[ "$IN_MOMENT" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z$ ]]; then echo "HOW=--timestamp" >> "$GITHUB_ENV"
+          elif [[ "$IN_MOMENT" =~ ^[0-9a-f-]{20,120}$ ]]; then echo "HOW=--bookmark" >> "$GITHUB_ENV"
+          else echo "::error::Give the moment as 2026-12-05T09:30:00Z (UTC), or paste a restore point from an earlier run."; exit 1; fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add the secrets CLOUDFLARE_STAGING_API_TOKEN and CLOUDFLARE_STAGING_ACCOUNT_ID first (docs/staging.md)."; exit 1; fi
+          echo "## Restore rehearsal on staging: \`$IN_DB\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Started by hand by **$ACTOR**. Going back to: \`$IN_MOMENT\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Restore, and measure
+        run: |
+          set -euo pipefail
+          CFG="$RUNNER_TEMP/restore.json"
+          npx wrangler d1 list --json > "$RUNNER_TEMP/d1.json"
+          ID=$(jq -r --arg n "$IN_DB" '.[] | select(.name==$n) | .uuid' "$RUNNER_TEMP/d1.json")
+          [ -n "$ID" ] || { echo "::error::There is no database called $IN_DB in the staging account. Run Deploy staging first."; exit 1; }
+          jq -n --arg n "$IN_DB" --arg id "$ID" '{name:"kayaksa-restore-staging",compatibility_date:"2026-10-01",d1_databases:[{binding:"DB",database_name:$n,database_id:$id}]}' > "$CFG"
+          json() { sed -n '/^[\[{]/,$p'; }
+          # Row counts of every table, as one line of JSON. Counts only: no row is printed.
+          counts() {
+            npx wrangler d1 execute "$IN_DB" --remote -c "$CFG" --json --command "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name" | json > "$RUNNER_TEMP/tables.json"
+            Q=$(jq -r --arg q "'" '[.[0].results[].name | select(test("^[A-Za-z0-9_]+$")) | "SELECT \($q)\(.)\($q) AS t, COUNT(*) AS n FROM \(.)"] | join(" UNION ALL ")' "$RUNNER_TEMP/tables.json")
+            npx wrangler d1 execute "$IN_DB" --remote -c "$CFG" --json --command "$Q" | json | jq -c '[.[0].results[] | {(.t): .n}] | add'
+          }
+          BEFORE=$(counts)
+          NOW=$(npx wrangler d1 time-travel info "$IN_DB" -c "$CFG" --json | json | jq -r '.bookmark')
+          START=$(date +%s.%N)
+          npx wrangler d1 time-travel restore "$IN_DB" -c "$CFG" "$HOW=$IN_MOMENT" --json | json > "$RUNNER_TEMP/restore-result.json"
+          END=$(date +%s.%N)
+          AFTER=$(counts)
+          SECS=$(awk -v a="$START" -v b="$END" 'BEGIN { printf "%.1f", b - a }')
+          {
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Time the restore took | **$SECS seconds** |"
+            echo "| Restore point just before this restore (paste it as the moment to undo this run) | \`$NOW\` |"
+            echo "| Restore point the database is now at | \`$(jq -r '.bookmark // "not reported"' "$RUNNER_TEMP/restore-result.json")\` |"
+            echo
+            echo "Rows before: \`$BEFORE\`"
+            echo
+            echo "Rows after: \`$AFTER\`"
+            echo
+            echo "Now check by eye, on staging, that what you changed after the chosen moment is gone and what was there before it is intact. Then write the result into docs/meet/migrations.md."
+          } >> "$GITHUB_STEP_SUMMARY"

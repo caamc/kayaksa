@@ -1,0 +1,8 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+at # GB the town hall proxy refuses new Realtime sessions
+at #,# audio+video participant minutes, town halls stop
+at #,# audio-only participant minutes, town halls stop
+at the data limit, no TURN relay credentials are handed out
+participant minutes and an at-least estimate of data are recorded on the server: [{"metric":"audio_min","amount":#},{"metric":"bytes","amount":#}]
+people can't join a town hall past the limit, and are told why
+under the limits, a town hall may open a Realtime session
