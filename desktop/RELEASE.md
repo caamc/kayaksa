@@ -113,7 +113,7 @@ These should all "fail safe". They need a terminal; five minutes in total.
 | # | Do | Expected | Actual |
 |---|---|---|---|
 | 6.1 | Windows (PowerShell): `$env:ELECTRON_RUN_AS_NODE=1; & "$env:LOCALAPPDATA\Programs\Meet by Kayak\Meet by Kayak.exe" -e "console.log('node')"` then close that PowerShell window. Mac: `ELECTRON_RUN_AS_NODE=1 "/Applications/Meet by Kayak.app/Contents/MacOS/Meet by Kayak" -e "console.log('node')"` | The app simply starts as normal (or focuses the copy already open). It does **not** print `node`. | |
-| 6.2 | Start it with `--inspect=9229` added, then open `http://127.0.0.1:9229/json` in a browser. | Nothing answers on that port. | |
+| 6.2 | Start it with `--inspect=9229 --remote-debugging-port=9222` added, then open `http://127.0.0.1:9229/json` and `http://127.0.0.1:9222/json` in a browser. | Nothing answers on either port. | |
 | 6.3 | Set `KAYAK_MEET_URL=https://example.com` and start the app from that terminal. | It opens meet.kayaksa.com as always. | |
 | 6.4 | Quit the app. Make a copy of `resources\app.asar` (Mac: `Contents/Resources/app.asar`), change one byte of the original with any editor, start the app. Put the copy back afterwards (on a Mac, reinstall instead: the change breaks the signature). | The app refuses to start. | |
 
