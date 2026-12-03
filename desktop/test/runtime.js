@@ -91,7 +91,8 @@ async function main() {
   const watchdog = setTimeout(() => { console.log("  FAIL  the run took longer than five minutes and was stopped"); process.exit(1); }, 300_000);
   let app;
   try {
-    app = await _electron.launch({ executablePath: exe, args, env, timeout: 60_000 });
+    // chromiumSandbox: on Linux Playwright otherwise adds --no-sandbox by itself, and the run would prove less than it says.
+    app = await _electron.launch({ executablePath: exe, args, env, timeout: 60_000, chromiumSandbox: sandbox === "on" });
   } catch (e) {
     console.log(`BLOCKED: Electron did not start here. ${String(e.message).split("\n").slice(0, 6).join(" | ")}`);
     x?.stop?.(); process.exit(2);
