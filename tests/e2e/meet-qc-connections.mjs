@@ -15,7 +15,7 @@
 // Run with `npm run e2e -- meet-qc-connections`. MEET_CONN_ONLY=a,b limits it to those scenarios, and
 // MEET_CONN_REPEAT=20 repeats each of them (used to measure how reliably a repair works). The runner reports
 // such a partial run as "pinned checks did not run", which is true and expected: read the suite's own lines.
-import { launch, joinRoom, frames, fakeScreens, socket, newMeeting, toasts, ok, note, summary, sleep } from "./lib/meet.mjs";
+import { launch, link, joinRoom, frames, fakeScreens, socket, newMeeting, toasts, ok, note, summary, sleep } from "./lib/meet.mjs";
 
 const { LIMITS: L, giveUpWithin } = await import(new URL("../../apps/meet/public/assets/watchdog.js", import.meta.url).href);
 const ONLY = (process.env.MEET_CONN_ONLY || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -266,6 +266,28 @@ if (want("g")) {
     ok(await h.waitForSelector("text=Removed from this meeting earlier", { timeout: 8000 }).then(() => true).catch(() => false), "and the host is told the person waiting was removed earlier");
     try { s.close(); } catch {}
     await closeAll(h, g);
+  }
+  console.log("g. The return ticket every reconnection relies on: what the server takes and refuses (M-05)");
+  {
+    // No browser here: this is the server's rule, which the room's reconnection depends on and must not weaken.
+    const R = newMeeting("client", 1), name = "Client Guest", t = link(R, "guest", name, "client@example.com");
+    const h = socket(R, link(R, "host", "Anuj Agarwal", "anuj@kayaksa.com")); await h.opened; await h.next("welcome");
+    const g1 = socket(R, t, { name }); await g1.opened;
+    const w = await g1.next("waiting");
+    h.say({ t: "admit", id: w.you.id });
+    const in1 = await g1.next("welcome");
+    const forged = socket(R, t, { name, rejoin: `${in1.you.id}.${"0".repeat(32)}` }); await forged.opened;
+    ok(!!(await forged.next("waiting", 5000)) && !forged.got.some((x) => x.t === "welcome") && g1.readyState === 1, "a made-up ticket for someone who is in the meeting lets nobody in, and does not push them out");
+    try { forged.close(); } catch {}
+    g1.close(); await sleep(600);
+    const g2 = socket(R, t, { name, rejoin: in1.rejoin }); await g2.opened;
+    const in2 = await g2.next("welcome", 5000);
+    ok(!!in2 && in2.you.id !== in1.you.id && in2.rejoin !== in1.rejoin, "an admitted guest whose connection dropped comes straight back with their ticket, and is given a new one");
+    const g3 = socket(R, t, { name, rejoin: in1.rejoin }); await g3.opened;
+    ok(!!(await g3.next("waiting", 5000)) && !g3.got.some((x) => x.t === "welcome"), "the same ticket a second time leads to the waiting room: it is good for one return");
+    const none = socket(R, "not-an-invitation", { name, rejoin: in2.rejoin });
+    ok(await none.opened.then(() => false, () => true), "a ticket without a valid invitation is refused outright: the invitation is checked again on every return");
+    for (const s of [h, g2, g3]) try { s.close(); } catch {}
   }
 }
 
