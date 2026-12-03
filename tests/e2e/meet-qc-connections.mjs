@@ -55,7 +55,15 @@ const rig = (p, { hold = false } = {}) => p.addInitScript((hold) => {
   T.cut = (id) => { const pcs = id ? [T.to(id)].filter(Boolean) : open(); for (const pc of pcs) close.call(pc); return pcs.length; };
   T.now = () => open().map((pc) => pc.connectionState);
 }, hold);
-const rigged = (opts = {}) => async (p) => { await rig(p, opts); frames(p); if (opts.screens) await fakeScreens(p); if (opts.also) await opts.also(p); };
+// MEET_CONN_BASELINE=<file> serves that file as the room's script instead of the one under test: given the
+// room as it was before the watchdog, these checks fail, which is how they were shown to test something.
+const BASELINE = process.env.MEET_CONN_BASELINE || "";
+const rigged = (opts = {}) => async (p) => {
+  await rig(p, opts); frames(p);
+  if (BASELINE) await p.route("**/assets/meet.js", (r) => r.fulfill({ path: BASELINE, contentType: "text/javascript" }));
+  if (opts.screens) await fakeScreens(p);
+  if (opts.also) await opts.also(p);
+};
 
 const idOf = (p) => p.frames.findLast((f) => f.t === "welcome")?.you?.id;
 const fixes = (p) => p.sent.filter((f) => f.t === "signal" && f.data && f.data.fix !== undefined).map((f) => ({ n: f.data.fix, kind: f.data.kind, relay: !!f.data.relay }));
