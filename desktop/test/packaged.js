@@ -70,6 +70,7 @@ async function main() {
     const home = path.join(tmp, "home"); fs.mkdirSync(home); if (root) fs.chownSync(home, 65534, 65534);
     const start = (args, env = {}, exe = bin) => {
       const e = { ...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, ...env }; if (!("NODE_OPTIONS" in env)) delete e.NODE_OPTIONS;
+      for (const k of Object.keys(e)) if (/^(https?|all|no)_proxy$/i.test(k)) delete e[k]; // straight to the (unresolvable) names, never through a proxy
       const rules = args.find((x) => x.startsWith("--host-resolver-rules="));
       const cmd = [...as, exe, ...args.filter((x) => x !== rules), `--host-resolver-rules=${rules ? rules.split("=")[1] + ", " : ""}MAP * ~NOTFOUND`];
       const p = spawn(cmd[0], cmd.slice(1), { env: e, detached: true, stdio: ["ignore", "pipe", "pipe"] });
