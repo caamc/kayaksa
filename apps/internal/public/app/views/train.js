@@ -21,7 +21,7 @@ export async function render(main, ctx) {
   const row = (i) => {
     const mine = i.author === d.me, needOther = i.status === "draft" && mine && d.administrators > 1;
     const meta = `${esc(i.topicLabel)} · for ${esc(AUD[i.audience].toLowerCase())} · written by ${esc(i.author)}${i.approved_by ? ` · approved by ${esc(i.approved_by)}` : ""} · ${esc(fmtDateTime(i.updated_at))}`;
-    const uses = i.status === "approved" ? `<br><span class="small" data-uses="${i.id}"><b>Used ${i.uses} time${i.uses === 1 ? "" : "s"}</b>${i.uses ? ` (staff ${i.usesStaff}, visitors ${i.usesVisitors})${i.lastUsed ? `, last ${esc(fmtDateTime(i.lastUsed))}` : ""}` : ""}</span>` : "";
+    const uses = i.status === "approved" ? `<br><span class="small" data-uses="${i.id}">${i.onWebsite ? `<span class="badge accent">With Kay on the website</span> ` : ""}<b>Used ${i.uses} time${i.uses === 1 ? "" : "s"}</b>${i.uses ? ` (staff ${i.usesStaff}, visitors ${i.usesVisitors})${i.lastUsed ? `, last ${esc(fmtDateTime(i.lastUsed))}` : ""}` : ""}</span>` : "";
     const actions = i.status === "draft"
       ? `<button class="btn btn-primary btn-sm" data-approve="${i.id}" ${needOther ? `disabled title="Another administrator must approve what you wrote."` : ""}>Approve</button><button class="btn btn-ghost btn-sm" data-edit="${i.id}">Edit</button><button class="btn btn-quiet btn-sm" data-retire="${i.id}">Retire</button>`
       : i.status === "approved" ? `<button class="btn btn-ghost btn-sm" data-edit="${i.id}">Edit</button><button class="btn btn-quiet btn-sm" data-retire="${i.id}">Retire</button>`

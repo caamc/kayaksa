@@ -52,12 +52,13 @@ train.get("/", async (c) => {
   const [{ results }, admins, site] = await Promise.all([
     c.env.DB.prepare("SELECT * FROM ai_teach ORDER BY CASE status WHEN 'draft' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, updated_at DESC LIMIT 1000").all<any>(),
     administrators(c.env),
-    c.env.WWW_DB ? c.env.WWW_DB.prepare("SELECT id, uses, last_used FROM kay_teach").all<any>().then((r) => r.results).catch(() => null) : Promise.resolve(null),
+    c.env.WWW_DB ? c.env.WWW_DB.prepare("SELECT id, uses, last_used, status, answer != '' has_text FROM kay_teach").all<any>().then((r) => r.results).catch(() => null) : Promise.resolve(null),
   ]);
   const onSite = new Map((site || []).map((r: any) => [r.id, r]));
   const items = results.map((r: any) => {
     const w: any = onSite.get(r.id);
-    return { ...r, flagged: !!r.flagged, usesStaff: r.uses, usesVisitors: w?.uses || 0, uses: r.uses + (w?.uses || 0), lastUsed: [r.last_used, w?.last_used].filter(Boolean).sort().pop() || null, topicLabel: topicLabel(r.topic) };
+    // onWebsite: Kay holds this item's text now. True only for an approved item marked for visitors.
+    return { ...r, flagged: !!r.flagged, onWebsite: !!w && w.status === "approved" && !!w.has_text, usesStaff: r.uses, usesVisitors: w?.uses || 0, uses: r.uses + (w?.uses || 0), lastUsed: [r.last_used, w?.last_used].filter(Boolean).sort().pop() || null, topicLabel: topicLabel(r.topic) };
   });
   const count = (f: (i: any) => boolean) => items.filter(f).length;
   return c.json({
