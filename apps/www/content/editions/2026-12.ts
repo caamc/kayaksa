@@ -26,12 +26,12 @@ export const EDITION: Edition = {
   numbers: [
     ["1 Jan 2027", "GST e-invoicing extends to reverse charge and imported services", "tax", { note: "Voluntary use from 15 December, as reported" }],
     ["₹5 crore", "Turnover threshold for GST e-invoicing", "finance", { note: "Unchanged; in place since 1 August 2023" }],
-    ["AED 50m", "Revenue at which UAE e-invoicing starts on 1 January 2027", "calendar", { note: "Smaller businesses follow on 1 July 2027" }],
+    ["AED 50,000", "Twelve-month cap on UAE e-invoicing implementation penalties", "calendar", { note: "AED 5,000, then AED 5,000 a month" }],
     ["24 months", "UAE tax-group invoices excluded from e-invoicing", "globe", { note: "Counted from 1 January 2027" }],
     ["4", "New exclusions proposed from CSR spending", "governance", { note: "A draft; comments close on 11 December" }],
     ["14", "Items in the proposed Schedule VII", "compliance", { was: "13", note: "One more than today, in the draft", dir: "up" }],
     ["₹10 lakh", "Remittance above which a services exporter files an EDF", "contract", { note: "Resident individuals file no separate form" }],
-    ["30 days", "From the month-end of the invoice to file the EDF for software", "timeline", { note: "The bank may extend a reasonable request" }],
+    ["30 days", "To file the EDF for a software invoice", "timeline", { note: "Counted from the end of the invoice month" }],
   ],
   cast: [
     ["Ram", "Promoter and managing director of A Ltd, a listed mid-sized manufacturer that imports raw material"],
@@ -88,12 +88,12 @@ export const EDITION: Edition = {
         { date: "19 Oct", text: "The UAE Ministry of Finance announced Ministerial Decision No. 197 of 2026, amending Decision No. 243 of 2025 on the electronic invoicing system. (The announcement came six days before the period this issue covers; Issue 01 did not report it.) The Ministry says it became effective from 1 October 2026." },
         { date: "19 Oct", text: "Business transactions between members of the same tax group are treated as excluded transactions for 24 months, starting on 1 January 2027." },
         { date: "19 Oct", text: "The requirement to store e-invoice data in the UAE was removed. Records must be kept for the period set by the Tax Procedures Law and given to the Federal Tax Authority on request. The duty to notify the Authority of a system failure within two business days was repealed." },
-        { date: "30 Oct", text: "The extended deadline passed for businesses with revenue of AED 50 million or more to appoint an accredited service provider. The Ministry had moved it from 31 July 2026 in May." },
+        { date: "30 Oct", text: "The Ministry announced a new Cabinet Decision on penalties, replacing Decision No. 106 of 2025. Failing to implement the system costs AED 5,000, and AED 5,000 for each further month or part of one, up to AED 50,000 in any twelve consecutive months." },
         { date: "1 Jan 2027", text: "Businesses with annual revenue of AED 50 million or more implement the system. Smaller businesses follow on 1 July 2027 and government entities on 1 October 2027." },
       ],
       numbers: [["24 months", "Tax-group exclusion, from 1 January 2027"], ["AED 50m", "Revenue for the first phase"], ["1 Jul 2027", "Smaller businesses implement"]],
       layout: "pattern",
-      exhibit: { kind: "route", title: "Larger businesses go first; the rest of the UAE follows within nine months", unit: "UAE e-invoicing: date of mandatory implementation", data: [["1 Jan 2027", 0, "Revenue of AED 50 million or more"], ["1 Jul 2027", 0, "Revenue below AED 50 million"], ["1 Oct 2027", 0, "Government entities"]], beacon: 0, source: "UAE Ministry of Finance announcements, 29 September 2025 and 10 May 2026; KSA analysis" },
+      exhibit: { kind: "route", title: "Larger businesses go first; the rest of the UAE follows within nine months", unit: "UAE e-invoicing: date of mandatory implementation", data: [["1 Jan 2027", 0, "Revenue of AED 50 million or more"], ["1 Jul 2027", 0, "Revenue below AED 50 million"], ["1 Oct 2027", 0, "Government entities"]], beacon: 0, source: "UAE Ministry of Finance announcement, 29 September 2025; KSA analysis" },
       matters: [
         "Indian groups often run more than one company in the UAE and bill them from an ERP managed in India. The amendment changes which of those invoices are in scope on day one.",
         "The exclusion is temporary and applies inside a tax group. A firm's note on the decision reads that as a group registered as one taxable person for VAT.",
@@ -109,7 +109,7 @@ export const EDITION: Edition = {
         "The end of the UAE storage rule may let R Services keep one archive with its ERP in India, provided the records can be produced when the Authority asks. Other laws and contracts may still say where data sits, so this is a point to confirm, not to assume.",
       ],
       questions: ["Which of our UAE entities are in a tax group, and which are not?", "Which invoice flows are still in scope on 1 January 2027?", "Where will the invoice archive be kept, and can we produce it on request?"],
-      sources: [["UAE Ministry of Finance, 19 October 2026", "https://mof.gov.ae/en/news/ministry-of-finance-amends-electronic-invoicing-regulations-to-ease-the-burden-on-businesses/"], ["UAE Ministry of Finance, 10 May 2026", "https://mof.gov.ae/en/news/ministry-of-finance-announces-targeted-amendments-to-einvoicing-system-decisions/"], ["UAE Ministry of Finance, 29 September 2025", "https://mof.gov.ae/en/news/ministry-of-finance-announces-the-issuance-of-two-ministerial-decisions-on-the-scope-of-obligations-and-the-timelines-for-implementing-the-electronic-invoicing-system-2/"], ["Crowe UAE: Ministerial Decision No. 197 of 2026", "https://www.crowe.com/ae/news/amendments-to-the-uae-electronic-invoicing-system"]],
+      sources: [["UAE Ministry of Finance, 19 October 2026", "https://mof.gov.ae/en/news/ministry-of-finance-amends-electronic-invoicing-regulations-to-ease-the-burden-on-businesses/"], ["UAE Ministry of Finance, 30 October 2026", "https://mof.gov.ae/en/news/mof-announces-updated-administrative-penalties-related-to-the-uae-einvoicing-system-to-enhance-clarity-and-support-business-compliance/"], ["UAE Ministry of Finance, 29 September 2025", "https://mof.gov.ae/en/news/ministry-of-finance-announces-the-issuance-of-two-ministerial-decisions-on-the-scope-of-obligations-and-the-timelines-for-implementing-the-electronic-invoicing-system-2/"], ["Crowe UAE: Ministerial Decision No. 197 of 2026", "https://www.crowe.com/ae/news/amendments-to-the-uae-electronic-invoicing-system"]],
     },
     {
       id: "csr-draft-rules-what-counts",
@@ -164,7 +164,7 @@ export const EDITION: Edition = {
       exhibit: { kind: "route", title: "Ten months from the new regulations to the answers exporters were waiting for", unit: "FEMA export and import regulations, 2026", data: [["13 Jan", 0, "Regulations issued"], ["1 Oct", 0, "In force; SOFTEX discontinued"], ["2 Nov", 0, "Second amendment notified"], ["20 Nov", 0, "FAQs published"]], beacon: 2, source: "Reserve Bank of India notification, press release and FAQs; KSA analysis" },
       matters: [
         "Every exporter of software and services is touched, from a freelancer to a listed company. The amendment removes most of the filing for individuals and for smaller remittances.",
-        "The regulations are principle-based and leave more to each bank. Two banks may reasonably ask the same exporter for different things.",
+        "The Reserve Bank describes the regulations as principle-based. Two banks may reasonably ask the same exporter for different things.",
       ],
       cast: [["Geeta", "Founder of Q Pvt Ltd, which sells software to clients abroad"], ["Johnny", "Runs R Services, an exporter of engineering services"]],
       scenario: [

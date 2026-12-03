@@ -66,7 +66,7 @@ const raw = await (await page.request.get(BASE + "/insights/growth-and-risk")).t
 check(raw.includes("<h1>Growth and risk are one decision</h1>") && raw.includes('"@type":"Article"'), "articles are server-rendered with structured data");
 // The December 2026 articles: crawlers get each one with its sources, and the page shows the same number of
 // sources, the date and the general-information notice.
-const DEC = { "gst-e-invoicing-reverse-charge": ["E-invoicing reaches reverse charge on 1 January", 4], "uae-e-invoicing-three-changes": ["UAE e-invoicing: three changes before go-live", 5], "csr-draft-rules-what-counts": ["CSR: what the draft rules would stop counting", 2], "exporting-services-new-paperwork": ["Exporting services: the paperwork has changed", 3] };
+const DEC = { "gst-e-invoicing-reverse-charge": ["E-invoicing reaches reverse charge on 1 January", 4], "uae-e-invoicing-three-changes": ["UAE e-invoicing: three changes before go-live", 6], "csr-draft-rules-what-counts": ["CSR: what the draft rules would stop counting", 2], "exporting-services-new-paperwork": ["Exporting services: the paperwork has changed", 3] };
 for (const [id, [title, n]] of Object.entries(DEC)) {
   const sent = await (await page.request.get(`${BASE}/insights/${id}`)).text();
   const list = (sent.match(/<h2>Sources<\/h2><ul>(.*?)<\/ul><\/article>/s) || [])[1] || "";
