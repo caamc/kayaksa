@@ -2,7 +2,6 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const card = $("#card");
-const INTERNAL = location.hostname.endsWith("kayaksa.com") ? "https://internal.kayaksa.com" : "http://localhost:8702";
 const api = async (path, body) => {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   const j = await r.json().catch(() => ({}));
@@ -56,7 +55,7 @@ function signIn(link = "") {
       ${more.ok ? `<div class="au-ok" role="status">${esc(more.ok)}</div>` : ""}
       ${tab === "team" ? `
         <p>Use your Kayak Internal account. Your password and two-factor check happen there, then you come straight back.</p>
-        <a class="au-sso" href="${INTERNAL}/sso/meet${next ? `?next=${encodeURIComponent(next)}` : ""}"><img src="/_shared/logos/KSA_Identifier_Reversed.svg" alt="">Continue with Kayak Internal</a>
+        <a class="au-sso" href="/auth/sso/start${next ? `?next=${encodeURIComponent(next)}` : ""}"><img src="/_shared/logos/KSA_Identifier_Reversed.svg" alt="">Continue with Kayak Internal</a>
         <p class="au-note">Joining as a guest for a single meeting? Just open the invitation link you were sent. No account is needed.</p>`
       : `
         <p>Enter your email and the 6-digit code from the authenticator app you set up when you accepted your invitation.</p>

@@ -1,0 +1,11 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+Kayak AI replies to the player's move
+a shot is played out and both players see the same result
+a stroke drawn by one colleague appears for the other live
+moves made by each player show on both boards
+no script errors
+scholar's mate is detected as checkmate on the other player's screen
+signed-out visitors are sent to sign-in
+the hub lists all ten games
+the player drops a disc and Kayak AI answers
+the whiteboard is saved — it is still there after reloading

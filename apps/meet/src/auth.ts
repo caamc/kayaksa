@@ -17,6 +17,7 @@ import { verifyMeet } from "../../../packages/core/src/meettoken";
 import { auditFull, securityEvent } from "../../../packages/core/src/shield";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
 import { SIGNIN, signinPolicy, waitWords, utcDay, type Bucket, type Verdict } from "../../../packages/core/src/signin-policy";
+import { meetUrl, internalUrl } from "../../../packages/core/src/site";
 import type { Env } from "./env";
 
 export const NOTICE_VERSION = "KMEET-PN-2026-11";
@@ -55,6 +56,14 @@ export const employeeOnly = async (c: any, next: () => Promise<void>) => (c.get(
 export const auth = new Hono<{ Bindings: Env; Variables: { member: Member | null } }>();
 
 // ------------------------------------------------------------------ employees: SSO from Kayak Internal
+// The way out: "Continue with Kayak Internal" on the sign-in page. The staff portal's address is decided
+// here, on the server, so a staging copy sends people to its own staff portal and never to the live one.
+auth.get("/auth/sso/start", (c) => {
+  const next = c.req.query("next");
+  c.header("Cache-Control", "no-store");
+  return c.redirect(`${internalUrl(c.env, c.req.url)}/sso/meet${next && /^\/[a-z0-9#/_-]*$/i.test(next) && !next.startsWith("//") ? `?next=${encodeURIComponent(next)}` : ""}`, 302);
+});
+// The way back: the staff portal's one-time ticket is exchanged for a Meet session.
 auth.get("/auth/sso", async (c) => {
   const cl: any = await verifyMeet(c.env.MEET_SIGNING_KEY, c.req.query("t"));
   if (!cl || cl.r !== "sso" || !cl.j || !cl.e || cl.x - Date.now() > 120_000) {
@@ -162,7 +171,7 @@ export async function issueInvite(env: Env, by: Member, input: { email: string; 
     // Active client: no new link needed unless the caller explicitly resets their authenticator.
     return { member: m, link: "", created: false };
   }
-  return { member: m, link: `https://meet.kayaksa.com/join/${token}`, created };
+  return { member: m, link: `${meetUrl(env)}/join/${token}`, created };
 }
 /** Lets an active client set up a new authenticator (lost phone). */
 export async function resetClient(env: Env, id: string) {
@@ -172,7 +181,7 @@ export async function resetClient(env: Env, id: string) {
   // A new authenticator starts clean: no counts of wrong codes, and no browser is a known one until it signs in again.
   const who = await env.DB.prepare("SELECT email FROM members WHERE id = ?").bind(id).first<{ email: string }>();
   if (who?.email) await env.DB.batch(signinForget(env.DB, id, who.email));
-  return `https://meet.kayaksa.com/join/${token}`;
+  return `${meetUrl(env)}/join/${token}`;
 }
 
 // ------------------------------------------------------------------ wrong codes
@@ -371,7 +380,7 @@ auth.post("/api/auth/recover", async (c) => {
     const send = sendMail(c.env, e, "Your link to carry on signing in to Meet by Kayak", mailHtml({
       site: "MEET BY KAYAK", title: "Carry on signing in",
       intro: `Someone asked to carry on signing in to Meet by Kayak from a new browser, after wrong sign-in codes were entered for your email address. If that was you, open this link within ${SIGNIN.RECOVERY_MINUTES} minutes, in the same browser you asked from. It does not sign you in: you still enter the code from your authenticator app.`,
-      action: { label: "Carry on in this browser", url: `https://meet.kayaksa.com/recover/${link}` },
+      action: { label: "Carry on in this browser", url: `${meetUrl(c.env)}/recover/${link}` },
       outro: "The link works once, and only in the browser that asked for it. If you did not ask, you can ignore this email: nobody can sign in without your authenticator app. If these emails keep coming, tell your Kayak contact.",
     })).then((r) => (r.sent ? undefined : auditFull(c as any, D, m.id, "meet.signin.recovery.unsent", { why: r.error })), () => auditFull(c as any, D, m.id, "meet.signin.recovery.unsent", { why: "The email provider could not be reached." })).catch(() => {});
     try { c.executionCtx.waitUntil(send); } catch { await send; }

@@ -1,0 +1,44 @@
+{
+  // STAGING copy of Meet by Kayak. Test data only. See docs/staging.md.
+  //
+  // This is a separate worker with its own database and its own storage. Every name ends in "-staging".
+  // It is published only by .github/workflows/deploy-staging.yml, by hand; the production settings in
+  // wrangler.jsonc are not touched by anything here.
+  //
+  // Durable Objects (the meeting rooms and the Kayakers spaces) belong to the worker that declares them,
+  // and neither binding below names another worker (no "script_name"). So kayaksa-meet-staging gets its
+  // own ROOMS and SPACES, with their own storage, and cannot reach production's rooms.
+  //
+  // The workflow fills in what cannot be known here (scripts/staging-guard.mjs, "resolve"): the database
+  // id, the account's workers.dev name in the two addresses, and the Kayak AI binding when that switch is
+  // on. As written, this file has no AI binding: everything that is charged by use starts switched off.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "kayaksa-meet-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none", "not_found_handling": "none" },
+  "d1_databases": [{ "binding": "DB", "database_name": "kayaksa-meet-staging", "database_id": "STAGING-MEET-DATABASE-ID", "migrations_dir": "migrations" }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "SPACES", "class_name": "Space" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Space"] }],
+  "r2_buckets": [{ "binding": "REC", "bucket_name": "kayaksa-meet-staging" }],
+  "observability": { "enabled": true },
+  "vars": {
+    "USAGE_CYCLE_DAY": "1",
+    // Ribbon on every page, nothing indexed, and no email at all unless MAIL_ONLY_TO lists who may get it.
+    "ENVIRONMENT": "staging",
+    // This copy's own address and its own staff portal: links, calendar files and sign-in stay on staging.
+    "MEET_URL": "https://kayaksa-meet-staging.STAGING-WORKERS-SUBDOMAIN.workers.dev",
+    "INTERNAL_URL": "https://kayaksa-internal-staging.STAGING-WORKERS-SUBDOMAIN.workers.dev",
+    // Staging may use 5% of each monthly Realtime limit (src/usage.ts): 47.5 GB of relay and town-hall
+    // data and 475 minutes. Production stops at 950 GB, so the two together stay under 1,000 GB.
+    "USAGE_SHARE_PERCENT": "5",
+    "MAIL_FROM": "Kayak STAGING (test only) <no-reply@kayaksa.com>"
+  }
+  // Secrets, set by the staging workflow and never shown: MEET_SIGNING_KEY (shared with
+  // kayaksa-internal-staging). Only when their switch is on: TURN_KEY_ID, TURN_KEY_API_TOKEN,
+  // CF_REALTIME_APP_ID, CF_REALTIME_APP_SECRET. Placed by the owner by hand for the real-email check, and
+  // removed by the workflow when that switch is off: RESEND_API_KEY and MAIL_ONLY_TO.
+}

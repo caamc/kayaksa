@@ -87,7 +87,10 @@ for (const v of ["website/sections", "website/competitors", "roles", "masters/em
 
 // People Masters: sealed fields are masked, revealed only with a reason, and the reveal is audited
 const H = { Origin: BASE };
-const sv = await page.request.post(`${BASE}/api/people/masters/employee`, { headers: H, data: { name: "Test Employee", entity: "KSA", data: { code: "KSA-001", designation: "Analyst", joined_on: "2024-11-12", work_email: "test.employee@kayaksa.com", dob: "1995-11-12", pan: "ABCDE1234F", aadhaar_last4: "1234", bank_account: "123456789012" } } });
+// The celebrations list looks 45 days ahead, so the birthday and the joining day are set a week from today (a fixed
+// day of the year passes only in the weeks before it). 29 February is avoided: it is not a date in 1995.
+const SOON = [7, 8].map((n) => new Date(Date.now() + n * 864e5).toISOString().slice(5, 10)).find((md) => md !== "02-29");
+const sv = await page.request.post(`${BASE}/api/people/masters/employee`, { headers: H, data: { name: "Test Employee", entity: "KSA", data: { code: "KSA-001", designation: "Analyst", joined_on: `2024-${SOON}`, work_email: "test.employee@kayaksa.com", dob: `1995-${SOON}`, pan: "ABCDE1234F", aadhaar_last4: "1234", bank_account: "123456789012" } } });
 const sid = (await sv.json()).id;
 check(sv.ok() && !!sid, "employee master saved");
 const badA = await page.request.post(`${BASE}/api/people/masters/employee`, { headers: H, data: { name: "X", data: { code: "1", designation: "A", joined_on: "2024-01-01", work_email: "x@kayaksa.com", aadhaar_last4: "123456789012" } } });
@@ -98,7 +101,7 @@ const nor = await page.request.post(`${BASE}/api/people/masters/employee/${sid}/
 check(nor.status() === 400, "reveal without a reason is refused");
 const rv = await (await page.request.post(`${BASE}/api/people/masters/employee/${sid}/reveal`, { headers: H, data: { field: "pan", reason: "Form 16 preparation" } })).json();
 check(rv.fields?.pan === "ABCDE1234F", "administrator can reveal with a reason");
-const keep = await page.request.post(`${BASE}/api/people/masters/employee`, { headers: H, data: { id: sid, name: "Test Employee", entity: "KSA", data: { code: "KSA-001", designation: "Senior Analyst", joined_on: "2024-11-12", work_email: "test.employee@kayaksa.com", dob: "__keep__", pan: "__keep__", bank_account: "__keep__" } } });
+const keep = await page.request.post(`${BASE}/api/people/masters/employee`, { headers: H, data: { id: sid, name: "Test Employee", entity: "KSA", data: { code: "KSA-001", designation: "Senior Analyst", joined_on: `2024-${SOON}`, work_email: "test.employee@kayaksa.com", dob: "__keep__", pan: "__keep__", bank_account: "__keep__" } } });
 const again2 = await (await page.request.post(`${BASE}/api/people/masters/employee/${sid}/reveal`, { headers: H, data: { reason: "Checking that edits keep sealed data" } })).json();
 check(keep.ok() && again2.fields?.pan === "ABCDE1234F" && again2.fields?.bank_account === "123456789012", "editing keeps sealed fields");
 const cel = await (await page.request.get(`${BASE}/api/people/celebrations`)).json();

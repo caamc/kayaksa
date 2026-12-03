@@ -1,0 +1,9 @@
+# Checks this suite makes, pinned. Do not edit by hand: run `npm run e2e -- <suite> --pin` and review the difference.
+a fifth screen is not offered
+another person presents two screens
+first screen shared
+no script errors
+one person presents a second screen
+presenter A sees all # screens in the presentation grid
+presenter B sees all # screens in the presentation grid
+when A stops, B's view drops back to B's own screens

@@ -1,0 +1,381 @@
+# Staging for Meet by Kayak and the staff portal. Test data only. Runbook: docs/staging.md.
+#
+# The owner's rule, word for word:
+#   "ALL DEPLOYMENTS MUST ALWAYS BE MANUAL. NO AUTOMATIC DEPLOYMENTS UNDER ANY CIRCUMSTANCES."
+# A staging deployment is a deployment. This workflow has one trigger, workflow_dispatch: it runs only when
+# a person opens Actions, chooses "Deploy staging" and presses "Run workflow". Never add push,
+# pull_request, schedule, workflow_run or workflow_call here. scripts/staging-guard.mjs checks that on
+# every run and stops the run if another trigger has been added.
+#
+# What it may touch: the workers kayaksa-meet-staging and kayaksa-internal-staging, the databases of the
+# same two names, and the buckets kayaksa-meet-staging and kayaksa-brand-staging. Nothing else. The guard
+# refuses any name that does not end in "-staging" and any settings that mention a production address.
+#
+# What it reads: the two repository secrets CLOUDFLARE_STAGING_API_TOKEN and
+# CLOUDFLARE_STAGING_ACCOUNT_ID, and no other secret. It never reads a production secret.
+#
+# This repository is public, and so are these logs. Nothing here prints a key, a token, a code, a
+# password or a sign-in link. Keys are made on the runner, sent straight to Cloudflare and forgotten.
+# The account's workers.dev name is masked, so the staging address does not appear in the log either.
+#
+# Everything that Cloudflare charges for by use is behind a switch, and every switch starts off.
+name: Deploy staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type the word "staging" to confirm. This publishes to Cloudflare.'
+        required: true
+        type: string
+      apps:
+        description: "Which staging apps to publish (the first run must publish both)"
+        required: true
+        type: choice
+        default: "meet+internal"
+        options: ["meet+internal", "meet", "internal"]
+      seed:
+        description: "Load synthetic test data into staging Meet (skipped if it is already there)"
+        required: true
+        type: choice
+        default: "none"
+        options: ["none", "small", "representative"]
+      kayak_ai:
+        description: "METERED. Kayak AI: captions, translation, minutes (Cloudflare Workers AI)"
+        type: boolean
+        default: false
+      townhall_media:
+        description: "METERED. Town-hall media (Cloudflare Realtime SFU)"
+        type: boolean
+        default: false
+      turn_relay:
+        description: "METERED. TURN relay for strict firewalls (Cloudflare Realtime TURN)"
+        type: boolean
+        default: false
+      real_email:
+        description: "METERED. Real email, only to the approved test addresses placed on the workers"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The only two secrets this workflow reads. wrangler expects them under these two variable names.
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STAGING_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_STAGING_ACCOUNT_ID }}
+  WRANGLER_SEND_METRICS: "false"
+  # Every resource this workflow names. The guard checks each one before anything is touched.
+  MEET_WORKER: kayaksa-meet-staging
+  INTERNAL_WORKER: kayaksa-internal-staging
+  MEET_DB: kayaksa-meet-staging
+  INTERNAL_DB: kayaksa-internal-staging
+  MEET_BUCKET: kayaksa-meet-staging
+  BRAND_BUCKET: kayaksa-brand-staging
+  TURN_KEY_NAME: kayak-meet-turn-staging
+  REALTIME_APP_NAME: kayak-meet-townhall-staging
+  MEET_CFG: apps/meet/wrangler.staging.resolved.json
+  INTERNAL_CFG: apps/internal/wrangler.staging.resolved.json
+  # What the person chose. Read from here, never pasted into a script.
+  IN_CONFIRM: ${{ inputs.confirm }}
+  IN_APPS: ${{ inputs.apps }}
+  IN_SEED: ${{ inputs.seed }}
+  IN_AI: ${{ inputs.kayak_ai }}
+  IN_TOWNHALL: ${{ inputs.townhall_media }}
+  IN_TURN: ${{ inputs.turn_relay }}
+  IN_EMAIL: ${{ inputs.real_email }}
+
+jobs:
+  staging:
+    name: Publish staging (by hand)
+    runs-on: ubuntu-latest
+    # The two secrets can live in a GitHub environment called "staging", limited to the main branch and
+    # with the owner as required reviewer: then every run also waits for the owner's approval (docs/staging.md).
+    environment: staging
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Confirm this was started by hand, for staging
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [ "$EVENT" = "workflow_dispatch" ] || { echo "::error::Staging is published by hand only."; exit 1; }
+          [ "$IN_CONFIRM" = "staging" ] || { echo "::error::Type the word staging in the confirmation box to run this."; exit 1; }
+          case "$IN_APPS" in "meet+internal"|meet|internal) ;; *) echo "::error::Choose meet+internal, meet or internal."; exit 1;; esac
+          case "$IN_SEED" in none|small|representative) ;; *) echo "::error::Choose none, small or representative."; exit 1;; esac
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add the repository secrets CLOUDFLARE_STAGING_API_TOKEN and CLOUDFLARE_STAGING_ACCOUNT_ID first (docs/staging.md)."; exit 1; fi
+          on() { [ "$1" = "true" ] && echo "ON" || echo "off"; }
+          {
+            echo "## Staging: test data only"
+            echo "Started by hand by **$ACTOR** from \`$REF\` at \`${SHA:0:7}\`. Apps: **$IN_APPS**. Synthetic data: **$IN_SEED**."
+            echo
+            echo "| Charged by use | This run |"
+            echo "|---|---|"
+            echo "| Kayak AI (Workers AI) | $(on "$IN_AI") |"
+            echo "| Town-hall media (Realtime SFU) | $(on "$IN_TOWNHALL") |"
+            echo "| TURN relay (Realtime TURN) | $(on "$IN_TURN") |"
+            echo "| Real email (approved test addresses only) | $(on "$IN_EMAIL") |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Guard 1: this workflow, and every name it will use"
+        run: |
+          set -euo pipefail
+          node scripts/staging-guard.mjs workflow .github/workflows/deploy-staging.yml
+          node scripts/staging-guard.mjs names "$MEET_WORKER" "$INTERNAL_WORKER" "$MEET_DB" "$INTERNAL_DB" "$MEET_BUCKET" "$BRAND_BUCKET" "$TURN_KEY_NAME" "$REALTIME_APP_NAME"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the shared files, check types and run the unit tests
+        run: |
+          set -euo pipefail
+          python3 packages/learnkit/content/build.py
+          node scripts/build-assets.mjs
+          npm run typecheck
+          npm test
+
+      - name: Check the staging Cloudflare access
+        run: |
+          set -euo pipefail
+          api() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/$1"; }
+          V=$(api "user/tokens/verify" | jq -r '.result.status // "invalid"')
+          [ "$V" = "active" ] || V=$(api "accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -r '.result.status // "invalid"')
+          [ "$V" = "active" ] || { echo "::error::The staging Cloudflare token is not active."; exit 1; }
+          # The account's workers.dev name: staging is served at <worker>.<that name>.workers.dev.
+          SUB=$(api "accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          if [ -z "$SUB" ]; then
+            echo "::error::This Cloudflare account has no workers.dev name yet, or the token cannot read it. Open Workers & Pages in the Cloudflare dashboard once to choose one, and give the token Workers Scripts: Edit."; exit 1; fi
+          echo "::add-mask::$SUB"
+          echo "STAGING_SUBDOMAIN=$SUB" >> "$GITHUB_ENV"
+          echo "Token active; the account's workers.dev name was read (hidden in this log)."
+
+      - name: Databases (created once, by name)
+        run: |
+          set -euo pipefail
+          LIST="$RUNNER_TEMP/d1.json"
+          npx wrangler d1 list --json > "$LIST"
+          for n in "$MEET_DB" "$INTERNAL_DB"; do
+            if [ -z "$(jq -r --arg n "$n" '.[] | select(.name==$n) | .uuid' "$LIST")" ]; then
+              npx wrangler d1 create "$n" --location apac > /dev/null
+              echo "Created the database $n." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          npx wrangler d1 list --json > "$LIST"
+          MEET_ID=$(jq -r --arg n "$MEET_DB" '.[] | select(.name==$n) | .uuid' "$LIST")
+          INTERNAL_ID=$(jq -r --arg n "$INTERNAL_DB" '.[] | select(.name==$n) | .uuid' "$LIST")
+          if [ -z "$MEET_ID" ] || [ -z "$INTERNAL_ID" ]; then
+            echo "::error::Could not create or find the staging databases. The token needs D1: Edit. (A free-plan account may hold ten databases.)"; exit 1; fi
+          echo "MEET_ID=$MEET_ID" >> "$GITHUB_ENV"
+          echo "INTERNAL_ID=$INTERNAL_ID" >> "$GITHUB_ENV"
+
+      - name: "Guard 2: the settings as they will be published"
+        run: |
+          set -euo pipefail
+          AI=""; [ "$IN_AI" = "true" ] && AI="--ai"
+          node scripts/staging-guard.mjs resolve --apps meet,internal --subdomain "$STAGING_SUBDOMAIN" --meet-db "$MEET_ID" --internal-db "$INTERNAL_ID" $AI
+          node scripts/staging-guard.mjs check $AI --d1-list "$RUNNER_TEMP/d1.json" "$MEET_CFG" "$INTERNAL_CFG"
+
+      - name: Storage (created once; test files are deleted after 14 days)
+        run: |
+          set -euo pipefail
+          HAVE=$(npx wrangler r2 bucket list)
+          for b in "$MEET_BUCKET" "$BRAND_BUCKET"; do
+            if ! grep -qE "^name:\s+$b$" <<< "$HAVE"; then
+              npx wrangler r2 bucket create "$b" --location apac
+              echo "Created the bucket $b." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          # A ceiling on what staging can store: every file goes after 14 days, an unfinished upload after one.
+          RULES=$(npx wrangler r2 bucket lifecycle list "$MEET_BUCKET" 2>/dev/null || true)
+          if ! grep -q "staging-expiry" <<< "$RULES"; then
+            npx wrangler r2 bucket lifecycle add "$MEET_BUCKET" staging-expiry --expire-days 14 --abort-multipart-days 1 --force \
+              || echo "::warning::Could not set the 14-day expiry on $MEET_BUCKET. Set it by hand (docs/staging.md), or staging files are kept until deleted."
+          fi
+
+      - name: Database migrations
+        run: |
+          set -euo pipefail
+          # The moment before this run's migrations, for the restore rehearsal (docs/meet/migrations.md).
+          echo "Restore point before this run's migrations: **$(date -u +%Y-%m-%dT%H:%M:%SZ)**" >> "$GITHUB_STEP_SUMMARY"
+          case "$IN_APPS" in *internal*) npx wrangler d1 migrations apply "$INTERNAL_DB" --remote -c "$INTERNAL_CFG";; esac
+          case "$IN_APPS" in *meet*) npx wrangler d1 migrations apply "$MEET_DB" --remote -c "$MEET_CFG";; esac
+
+      - name: Add the background and face-tracking models to Meet
+        if: contains(inputs.apps, 'meet')
+        # Google's open-source MediaPipe models (Apache-2.0), served from the staging site itself. Exact
+        # versions, checked against their published checksums. Never fails the run: without them
+        # backgrounds and Kayak Avatar are unavailable on staging, and the summary says so.
+        run: |
+          set +e
+          fetch() { # package version sha512 folder marker
+            local dir="$GITHUB_WORKSPACE/apps/meet/public/$4" tmp; tmp=$(mktemp -d); mkdir -p "$dir"
+            ( cd "$tmp" && npm pack "$1@$2" --silent > /dev/null 2>&1 )
+            local tgz; tgz=$(ls "$tmp"/*.tgz 2>/dev/null | head -1)
+            if [ -z "$tgz" ] || [ "sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 -w0)" != "$3" ]; then
+              echo "::warning::$1@$2 could not be fetched or did not match its checksum; it was left out."; return 1; fi
+            tar xzf "$tgz" -C "$tmp" && ( cd "$tmp/package" && cp -f *.js *.wasm *.tflite *.binarypb *.data LICENSE "$dir/" 2>/dev/null )
+            [ -f "$dir/$5" ]
+          }
+          fetch @mediapipe/selfie_segmentation 0.1.1675465747 "sha512-IxYxNhwE5VwOm52L1yoFWYLP7q9Pd+NJjzOC5tlepfvEGaY3o9hslhUrx9BgseqdfZtKSDtd/4NfCSMjNzQalA==" seg selfie_segmentation.js \
+            && echo "Meet backgrounds: model added." >> "$GITHUB_STEP_SUMMARY" || echo "Meet backgrounds: unavailable on staging in this run." >> "$GITHUB_STEP_SUMMARY"
+          fetch @mediapipe/face_mesh 0.4.1633559619 "sha512-Vc8cdjxS5+O2gnjWH9KncYpUCVXT0h714KlWAsyqJvJbIgUJBqpppbIx8yWcAzBDxm/5cYSuBI5p5ySIPxzcEg==" face face_mesh.js \
+            && echo "Kayak Avatar: face tracking added." >> "$GITHUB_STEP_SUMMARY" || echo "Kayak Avatar: voice only on staging in this run." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Publish the staging staff portal
+        if: contains(inputs.apps, 'internal')
+        run: |
+          set -euo pipefail
+          npx wrangler deploy -c "$INTERNAL_CFG"
+          echo "### Staging staff portal published" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish staging Meet
+        if: contains(inputs.apps, 'meet')
+        run: |
+          set -euo pipefail
+          npx wrangler deploy -c "$MEET_CFG"
+          echo "### Staging Meet published" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keys (made here, sent to Cloudflare, never shown)
+        run: |
+          set -euo pipefail
+          umask 077
+          J="$RUNNER_TEMP/keys"; mkdir -p "$J"
+          names() { npx wrangler secret list --name "$1" --format json 2>/dev/null | jq -r '.[].name' 2>/dev/null; }
+          rand() { node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))'; }
+          # Adds NAME=value pairs from the environment to a JSON file, without the value ever reaching a command line.
+          put() { FILE="$1" NAME="$2" node -e 'const fs=require("fs"),f=process.env.FILE;const j=fs.existsSync(f)?JSON.parse(fs.readFileSync(f)):{};j[process.env.NAME]=process.env.VALUE;fs.writeFileSync(f,JSON.stringify(j))'; }
+          send() { [ -f "$1" ] || return 0; npx wrangler secret bulk "$1" --name "$2" > /dev/null; echo "Keys set on $2: $(jq -r 'keys | join(", ")' "$1")"; rm -f "$1"; }
+          trap 'rm -rf "$J"' EXIT
+          MEET_UP=0; INTERNAL_UP=0
+          if HM=$(names "$MEET_WORKER"); then MEET_UP=1; fi
+          if HI=$(names "$INTERNAL_WORKER"); then INTERNAL_UP=1; fi
+          has() { grep -qx "$2" <<< "$1"; }
+
+          # One signing key, shared by the two staging workers: the portal signs invitations and
+          # sign-in tickets, Meet checks them. It is made only when both workers exist.
+          if [ "$MEET_UP" = 1 ] && [ "$INTERNAL_UP" = 1 ]; then
+            if ! has "$HM" MEET_SIGNING_KEY || ! has "$HI" MEET_SIGNING_KEY; then
+              export VALUE; VALUE=$(rand)
+              put "$J/meet.json" MEET_SIGNING_KEY; put "$J/internal.json" MEET_SIGNING_KEY
+              unset VALUE
+              echo "A new staging signing key was set on both workers. Earlier staging invitations and client authenticators no longer work." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::warning::Only one staging worker exists. Run again with meet+internal so the two can share a signing key; until then staff sign-in and invitation links do not work on staging."
+          fi
+          # The staff portal's own keys: for authenticator secrets and for personal fields. Made once.
+          if [ "$INTERNAL_UP" = 1 ]; then
+            for k in AUTH_ENCRYPTION_KEY PII_ENCRYPTION_KEY; do
+              if ! has "$HI" "$k"; then export VALUE; VALUE=$(rand); put "$J/internal.json" "$k"; unset VALUE; fi
+            done
+            # First-run set-up is never opened from here. See docs/staging.md, "The first staff account".
+            if has "$HI" BOOTSTRAP_TOKEN; then
+              echo "::warning::First-run set-up is OPEN on the staging staff portal (a BOOTSTRAP_TOKEN is in place). Remove it in the Cloudflare dashboard as soon as the first account is made."
+            fi
+          fi
+          send "$J/internal.json" "$INTERNAL_WORKER"
+          send "$J/meet.json" "$MEET_WORKER"
+
+      - name: Metered services (each one off unless its switch is on)
+        if: contains(inputs.apps, 'meet')
+        run: |
+          set -euo pipefail
+          umask 077
+          J="$RUNNER_TEMP/metered.json"
+          HM=$(npx wrangler secret list --name "$MEET_WORKER" --format json | jq -r '.[].name')
+          has() { grep -qx "$1" <<< "$HM"; }
+          trap 'rm -f "$J"' EXIT
+          drop() { for k in "$@"; do if has "$k"; then npx wrangler secret delete "$k" --name "$MEET_WORKER" > /dev/null && echo "Removed $k from $MEET_WORKER."; fi; done; }
+          # Creates a Realtime resource and keeps its id and key in the JSON file. The reply is never printed.
+          make() { # api-path name id-field key-field id-secret key-secret
+            REPLY_JSON=$(curl -sS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" -d "{\"name\":\"$2\"}" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1") \
+              FILE="$J" A="$3" B="$4" C="$5" D="$6" node -e 'const fs=require("fs"),e=process.env;let r;try{r=JSON.parse(e.REPLY_JSON)}catch{process.exit(1)}if(!r.success||!r.result)process.exit(1);const f=e.FILE,j=fs.existsSync(f)?JSON.parse(fs.readFileSync(f)):{};j[e.C]=r.result[e.A];j[e.D]=r.result[e.B];fs.writeFileSync(f,JSON.stringify(j))'
+          }
+          if [ "$IN_TURN" = "true" ]; then
+            if ! has TURN_KEY_ID; then
+              make "calls/turn_keys" "$TURN_KEY_NAME" uid key TURN_KEY_ID TURN_KEY_API_TOKEN && echo "TURN relay: ON (a staging relay key was created)." >> "$GITHUB_STEP_SUMMARY" \
+                || echo "::warning::The TURN relay could not be switched on: the token needs Cloudflare Realtime: Edit."
+            else echo "TURN relay: ON." >> "$GITHUB_STEP_SUMMARY"; fi
+          else drop TURN_KEY_ID TURN_KEY_API_TOKEN; fi
+          if [ "$IN_TOWNHALL" = "true" ]; then
+            if ! has CF_REALTIME_APP_ID; then
+              make "calls/apps" "$REALTIME_APP_NAME" uid secret CF_REALTIME_APP_ID CF_REALTIME_APP_SECRET && echo "Town-hall media: ON (a staging Realtime app was created)." >> "$GITHUB_STEP_SUMMARY" \
+                || echo "::warning::Town-hall media could not be switched on: the token needs Cloudflare Realtime: Edit."
+            else echo "Town-hall media: ON." >> "$GITHUB_STEP_SUMMARY"; fi
+          else drop CF_REALTIME_APP_ID CF_REALTIME_APP_SECRET; fi
+          if [ -f "$J" ]; then npx wrangler secret bulk "$J" --name "$MEET_WORKER" > /dev/null; rm -f "$J"; fi
+
+      - name: Email (off unless its switch is on, and then only to the approved test addresses)
+        run: |
+          set -euo pipefail
+          for w in "$MEET_WORKER" "$INTERNAL_WORKER"; do
+            H=$(npx wrangler secret list --name "$w" --format json 2>/dev/null | jq -r '.[].name' 2>/dev/null) || continue
+            if [ "$IN_EMAIL" != "true" ]; then
+              for k in RESEND_API_KEY MAIL_ONLY_TO; do
+                if grep -qx "$k" <<< "$H"; then npx wrangler secret delete "$k" --name "$w" > /dev/null && echo "Removed $k from $w: email is off."; fi
+              done
+            elif grep -qx RESEND_API_KEY <<< "$H" && grep -qx MAIL_ONLY_TO <<< "$H"; then
+              echo "Email from $w: ON, to the approved test addresses only." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Email stays off on $w. To switch it on, place RESEND_API_KEY and MAIL_ONLY_TO on the worker by hand first (docs/staging.md). Without MAIL_ONLY_TO a staging worker sends nothing."
+            fi
+          done
+
+      - name: Synthetic test data
+        if: contains(inputs.apps, 'meet') && inputs.seed != 'none'
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute "$MEET_DB" --remote -c "$MEET_CFG" --json --command "SELECT COUNT(*) AS n FROM members WHERE id LIKE 'syn-%'" > "$RUNNER_TEMP/seeded.txt"
+          N=$(sed -n '/^\[/,$p' "$RUNNER_TEMP/seeded.txt" | jq -r '.[0].results[0].n')
+          if [ "$N" != "0" ]; then
+            echo "Synthetic data is already in staging Meet ($N made-up people); nothing was loaded." >> "$GITHUB_STEP_SUMMARY"
+          else
+            node scripts/seed-synthetic.mjs --size "$IN_SEED" --out "$RUNNER_TEMP/seed.sql"
+            npx wrangler d1 execute "$MEET_DB" --remote -c "$MEET_CFG" --yes --file "$RUNNER_TEMP/seed.sql" > /dev/null
+            echo "Synthetic data loaded into staging Meet ($IN_SEED): made-up people at example.com only." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check that staging answers, and says it is staging
+        run: |
+          set -euo pipefail
+          sleep 20
+          UA="Mozilla/5.0 (KayakStagingCheck)"
+          MEET="https://$MEET_WORKER.$STAGING_SUBDOMAIN.workers.dev"
+          PORTAL="https://$INTERNAL_WORKER.$STAGING_SUBDOMAIN.workers.dev"
+          fail() { echo "::error::$1"; exit 1; }
+          P="$RUNNER_TEMP/page.txt"; H="$RUNNER_TEMP/headers.txt"
+          page() { curl -fsS -A "$UA" -D "$H" -o "$P" "$1"; }
+          if [[ "$IN_APPS" == *meet* ]]; then
+            curl -fsS -A "$UA" "$MEET/healthz" > /dev/null || fail "Staging Meet does not answer."
+            page "$MEET/login" && grep -q "Staging: test data only" "$P" || fail "Staging Meet does not show the staging ribbon."
+            grep -qi "^x-robots-tag: noindex" "$H" || fail "Staging Meet can be indexed by search engines."
+            page "$MEET/robots.txt" && grep -q "^Disallow: /$" "$P" || fail "Staging Meet's robots.txt does not keep crawlers out."
+            LOC=$(curl -sS -A "$UA" -o /dev/null -w '%{redirect_url}' "$MEET/auth/sso/start")
+            [[ "$LOC" == "$PORTAL/sso/meet" ]] || fail "Staging Meet does not send staff to the staging staff portal."
+            echo "- Meet answers, shows the ribbon, is closed to search engines and hands staff to the staging portal." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "$IN_APPS" == *internal* ]]; then
+            curl -fsS -A "$UA" "$PORTAL/healthz" > /dev/null || fail "The staging staff portal does not answer."
+            page "$PORTAL/login" && grep -q "Staging: test data only" "$P" || fail "The staging staff portal does not show the staging ribbon."
+            OPEN=$(curl -fsS -A "$UA" "$PORTAL/api/auth/state" | jq -r '.setup')
+            if [ "$OPEN" = "true" ]; then echo "- Staff portal answers and shows the ribbon. **First-run set-up is open**: remove BOOTSTRAP_TOKEN once the first account is made." >> "$GITHUB_STEP_SUMMARY"
+            else echo "- Staff portal answers and shows the ribbon. First-run set-up is closed." >> "$GITHUB_STEP_SUMMARY"; fi
+          fi
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "The staging addresses are not shown here. Find them in the Cloudflare dashboard, under Workers & Pages, on each staging worker. Next: the checks in docs/staging.md." >> "$GITHUB_STEP_SUMMARY"

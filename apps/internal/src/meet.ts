@@ -5,11 +5,11 @@ import { audit } from "../../../packages/core/src/session";
 import { readJson, str } from "../../../packages/core/src/http";
 import { mailEnabled, mailHtml, sendMail } from "../../../packages/core/src/mail";
 import { signMeet, newRoomId, type MeetRole } from "../../../packages/core/src/meettoken";
+import { meetUrl, siteOrigin, PRODUCTION } from "../../../packages/core/src/site";
 import { Env, User, atLeast } from "./env";
 
 type V = { Bindings: Env; Variables: { user: User } };
 export const meet = new Hono<V>();
-const MEET_URL = "https://meet.kayaksa.com";
 const DAY = 86_400_000;
 
 const db = (c: any): D1Database => {
@@ -26,12 +26,12 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": 
 async function staffLink(c: any, m: any, u: User) {
   const role: MeetRole = canManage(u, m) ? "host" : "member";
   const t = await signMeet(key(c), { r: m.id, role, n: u.name || u.email, e: u.email, x: Date.now() + 30 * DAY });
-  return `${MEET_URL}/${m.id}?t=${t}`;
+  return `${meetUrl(c.env)}/${m.id}?t=${t}`;
 }
 async function guestLink(c: any, m: any, email?: string) {
   const until = Math.max(Date.now(), m.starts_at ? Date.parse(m.starts_at) : 0) + 14 * DAY;
   const t = await signMeet(key(c), { r: m.id, role: "guest", e: email, x: until });
-  return `${MEET_URL}/${m.id}?t=${t}`;
+  return `${meetUrl(c.env)}/${m.id}?t=${t}`;
 }
 
 meet.get("/", async (c) => {
@@ -76,7 +76,7 @@ meet.get("/:id", async (c) => {
   const manage = canManage(u, m);
   return c.json({
     meeting: { ...m, invitees: JSON.parse(m.invitees || "[]") }, manage,
-    links: { mine: await staffLink(c, m, u), guest: manage ? await guestLink(c, m) : null, staff: `${MEET_URL}/${m.id}` },
+    links: { mine: await staffLink(c, m, u), guest: manage ? await guestLink(c, m) : null, staff: `${meetUrl(c.env)}/${m.id}` },
     attendance: att.results, transcript: tr.results, minutes: mi.results[0] || null, recordings: rec.results, feedback: fb.results,
   });
 });
@@ -93,10 +93,10 @@ meet.post("/:id/invite", async (c) => {
   let sent = 0;
   const failed: string[] = [];
   for (const e of list) {
-    const link = e.endsWith("@kayaksa.com") ? `${MEET_URL}/${m.id}` : await guestLink(c, m, e);
+    const link = e.endsWith("@kayaksa.com") ? `${meetUrl(c.env)}/${m.id}` : await guestLink(c, m, e);
     const intro = `${esc(u.name || u.email)} invites you to <b>${esc(m.title)}</b> on Kayak Meet.<br><br><b>When:</b> ${when}<br><b>Length:</b> ${m.duration_min} minutes<br><br>Open the link in Chrome, Edge, Safari or Firefox on a computer or phone; nothing to install. Audio and video are encrypted.${e.endsWith("@kayaksa.com") ? "<br><br>Kayak colleagues: open the meeting from Kayak Meet in the internal portal to join with your own link." : ""}`;
     // sendMail answers { sent, error }: count an invitation only when the email provider accepted it.
-    const r = await sendMail(c.env, e, `Invitation: ${m.title}`, mailHtml({ site: "MEET", title: m.title, intro, action: { label: "Join the meeting", url: e.endsWith("@kayaksa.com") ? "https://internal.kayaksa.com/app#/meet/" + m.id : link }, outro: "This link is personal to you. Please don't forward it." }));
+    const r = await sendMail(c.env, e, `Invitation: ${m.title}`, mailHtml({ site: "MEET", title: m.title, intro, action: { label: "Join the meeting", url: e.endsWith("@kayaksa.com") ? `${siteOrigin(c.env.SITE_URL, PRODUCTION.internal)}/app#/meet/${m.id}` : link }, outro: "This link is personal to you. Please don't forward it." }));
     if (r.sent) sent++; else failed.push(e);
   }
   await audit(c, c.env.DB, u.id, "meet.invited", { id: m.id, sent, failed: failed.length });

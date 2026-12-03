@@ -12,6 +12,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { clientIp, rateLimit } from "./http";
 import { sendMail, mailHtml, type MailEnv } from "./mail";
+import { internalUrl, type SiteEnv } from "./site";
 
 export type Site = "www" | "learn" | "internal" | "meet" | "graphiq";
 export type Severity = "low" | "medium" | "high" | "critical";
@@ -75,7 +76,7 @@ async function alertDirectors(c: Context, db: D1Database, site: Site, ev: Securi
     site: "SECURITY",
     title: `Security alert: ${ev.kind.replace(/[._]/g, " ")}`,
     intro: `Kayak Shield detected a ${ev.severity} security event.${table}`,
-    action: { label: "Open Security in the portal", url: "https://internal.kayaksa.com/app#/security" },
+    action: { label: "Open Security in the portal", url: `${internalUrl(c.env as SiteEnv)}/app#/security` },
     outro: "Under the CERT-In Directions of 28 April 2022, a reportable cyber incident must be reported to CERT-In within six hours of noticing it. The Security page lists the reportable categories and the reporting steps.",
   });
   for (const addr of to) await sendMail(env, addr, `[Kayak Security] ${ev.severity.toUpperCase()}: ${ev.kind.replace(/[._]/g, " ")} on ${site}`, html);
