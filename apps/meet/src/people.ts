@@ -7,7 +7,8 @@ import { Hono } from "hono";
 import { readJson, str, rateLimit } from "../../../packages/core/src/http";
 import { newRoomId, signMeet } from "../../../packages/core/src/meettoken";
 import { sha256hex } from "../../../packages/core/src/crypto";
-import { mayJoin } from "./workspace";
+import { mayOpen } from "./workspace";
+import { accessOf } from "../../../packages/core/src/meetaccess";
 import { auditFull } from "../../../packages/core/src/shield";
 import { needMember, now, type Member } from "./auth";
 import type { Env } from "./env";
@@ -220,7 +221,8 @@ people.post("/calls", async (c) => {
   const title = ppl.length === 1 ? `Call: ${m.name} and ${ppl[0].name}` : `Group call with ${m.name}`;
   await c.env.DB.batch([
     // A call's room is a meeting of kind 'call': listed under Calls, never among scheduled meetings.
-    c.env.DB.prepare("INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at, channel_id) VALUES (?,?,'call',?,?,NULL,60,0,?,'scheduled',?,?,NULL)")
+    // Private: the caller is its host and the people called are its invitees, so nobody else can come in.
+    c.env.DB.prepare("INSERT INTO meetings (id, title, kind, host_email, host_name, starts_at, duration_min, lobby, invitees, status, created_by, created_at, channel_id, access) VALUES (?,?,'call',?,?,NULL,60,0,?,'scheduled',?,?,NULL,'private')")
       .bind(room, title, m.email, m.name, JSON.stringify(ppl.map((p) => p.email)), m.id, now()),
     c.env.DB.prepare("INSERT INTO calls (id, room, caller_id, video, started_at) VALUES (?,?,?,?,?)").bind(id, room, m.id, video, now()),
     c.env.DB.prepare("INSERT INTO call_parties (call_id, member_id, state) VALUES (?,?,'joined')").bind(id, m.id),
@@ -313,8 +315,11 @@ people.post("/cast", async (c) => {
   const row: any = await c.env.DB.prepare("SELECT * FROM cast_codes WHERE code = ? AND created_at > ?").bind(code, new Date(Date.now() - 15 * 60_000).toISOString()).first();
   if (!row) throw err("That code isn't showing on any screen. Check it, or refresh the screen for a new one.", 404);
   const mt: any = await c.env.DB.prepare("SELECT * FROM meetings WHERE id = ?").bind(str(b.room, 40)).first();
-  if (!mt || !(await mayJoin(c.env, m, mt))) throw err("Choose a meeting you can join.", 403);
-  // The screen joins as a guest named "Screen: <person>"; meetings with a lobby still ask the host to admit it.
+  if (!mt || !(await mayOpen(c, mt))) throw err("Choose a meeting you can join.", 403);
+  // A screen joins on a link, and no link opens a Highly confidential meeting.
+  if (accessOf(mt.access) === "confidential") throw err("A Highly confidential meeting can't be cast to a screen. Each person joins signed in to their own account.", 403);
+  // The screen joins as a guest named "Screen: <person>". In an open meeting the lobby switch decides; in a
+  // private or organisation meeting the host always admits it.
   const key = c.env.MEET_SIGNING_KEY;
   if (!key) throw err("Casting isn't available yet.", 503);
   const link = `/${mt.id}?t=${await signMeet(key, { r: mt.id, role: "guest", x: Date.now() + 8 * 3_600_000 })}&screen=1&name=${encodeURIComponent("Screen - " + m.name)}`;

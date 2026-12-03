@@ -85,15 +85,23 @@ ok((await s(E2, `/api/ws/channels/${X}`)) === 403 && (await s(E2, `/api/ws/chann
 ok((await s(E2, `/api/ws/channels/${Z}/messages`)) === 403, "a private internal channel is closed too");
 ok((await s(E2, `/files/${fY}`)) === 404, "its files cannot be downloaded");
 r = await api(E2, `/api/ws/search?q=okapi-${tag}`); ok(r.j.results.length === 0, "search finds nothing from it");
-const e2meet = await api(E2, `/api/ws/meetings/${MX}`);
-note(`an employee who is not in the client channel can open that channel's meeting by its address: status ${e2meet.status} (by design: any Kayak employee may join any meeting they have the address of)`);
+// Until December 2026 any Kayak employee could open any meeting they had the address of. That was withdrawn:
+// MX and MY are private meetings (the class a meeting gets unless its host says otherwise), so a colleague
+// who is not in the conversation and not invited is refused everything about them, like anyone else.
+ok(sql(`SELECT access FROM meetings WHERE id IN ('${MX}','${MY}')`).every((x) => x.access === "private"), "(setup) the two meetings are private, the class a meeting gets by default");
+ok((await s(E2, `/api/ws/meetings/${MX}`)) === 404, "an employee who is not in the client channel cannot look up that channel's meeting by its address");
+ok((await s(E2, `/api/ws/meetings/${MX}/minutes`)) === 404 && (await s(E2, `/api/ws/meetings/${MX}/ics`)) === 404, "…nor its minutes or calendar file");
+r = await api(E2, `/api/room/${MX}`);
+ok(r.status === 403 && r.j.code === "not_invited" && !/Acme steering|Anuj/.test(r.t), "…nor join it: the refusal says to ask the host, without the meeting's title or host");
+ok((await s(E2, `/api/ws/meetings/${MX}`, "PATCH", { title: "x" })) === 404 && (await s(E2, `/api/ws/meetings/${MX}/invitees`, "POST", { invitees: "ria@kayaksa.com" })) === 404, "…nor change it or invite themselves");
 r = await api(E2, "/api/ws/meetings"); ok(!r.j.upcoming.some((m) => m.id === MX || m.id === MY), "private-channel meetings are not listed for employees outside the channel");
 
 console.log("Guests and signed links");
 const anon = await (await ctx(browser)).newPage(); await anon.goto(`${BASE}/login`);
 const guestX = tok({ r: MX, role: "guest", x: Date.now() + 3600e3 });
 const H = { "X-Meet-Token": guestX };
-ok((await api(anon, `/api/room/${MX}`, "GET", undefined, H)).status === 200, "a guest link opens its own meeting");
+r = await api(anon, `/api/room/${MX}`, "GET", undefined, H);
+ok(r.status === 200 && r.j.role === "guest" && r.j.wait === true, "a guest link opens its own meeting (a private one: as a guest who waits for the host)");
 ok((await api(anon, `/api/room/${MY}`, "GET", undefined, H)).status === 401, "a guest link for one meeting does not open another");
 ok((await api(anon, `/api/rec/${MX}/start`, "POST", {}, H)).status === 403, "a guest cannot start a recording");
 ok((await api(anon, `/api/notes/${MX}`, "GET", undefined, H)).status === 403, "a guest cannot export the transcript record");
