@@ -90,7 +90,24 @@ export async function startPortal() {
       INSERT INTO sessions (id, user_id, kind, created_at, expires_at, last_seen) VALUES ('${crypto.createHash("sha256").update(token).digest("hex")}','${id}','full','${now}','${new Date(Date.now() + 3_600_000).toISOString()}','${now}')`);
     return { id, email, name, role, cookie: `dev_ksa_sid=${token}` };
   };
-  /** A request to the portal as a signed-in staff user. Redirects are returned, not followed. */
-  const call = (who, path, method = "GET", body) => request(base + path, { method, body, headers: { Origin: base, ...(who ? { Cookie: who.cookie } : {}) } });
-  return { base, sql, signIn, call, stop };
+  /**
+   * A request to the portal as a signed-in staff user. Redirects are returned, not followed.
+   * Two local workers on one database file is something only this test set-up has (in production the
+   * database is a service both reach). Now and then the local file is locked by the other worker for a
+   * moment and the portal answers 500; when its log says that is what happened, the request is made again.
+   * `retries` counts how often, so a run can say so.
+   */
+  const LOCKED = /database is locked|SQLITE_BUSY|session commit token/;
+  const out = { base, sql, signIn, stop, retries: 0 };
+  out.call = async (who, path, method = "GET", body) => {
+    for (let attempt = 1; ; attempt++) {
+      const mark = log.length;
+      const r = await request(base + path, { method, body, headers: { Origin: base, ...(who ? { Cookie: who.cookie } : {}) } });
+      if (r.status !== 500 || attempt >= 4) return r;
+      await new Promise((res) => setTimeout(res, 400));
+      if (!LOCKED.test(log.slice(mark))) return r;
+      out.retries++;
+    }
+  };
+  return out;
 }

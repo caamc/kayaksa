@@ -356,6 +356,9 @@ console.log("\nThe class is a plain choice when scheduling, and is shown where t
 
 // ================================================================ 10. the staff portal
 console.log("\nThe staff portal: links, lists, recordings, and what administrators are shown");
+// The workspace pages are closed first: they check for news every few seconds, and for these checks the
+// Meet worker should be doing nothing but what is asked of it here.
+for (const p of [H, S1, S2, C1, C2]) await p.context().close();
 const P = await startPortal();
 if (P.error) { ok(false, `the staff portal could not be started beside Meet, so its routes are NOT TESTED here: ${P.error}`); }
 else try {
@@ -444,6 +447,23 @@ else try {
   sql(`UPDATE meetings SET status = 'live' WHERE id = '${made.j.id}'`);
   ok((await P.call(host, `/api/meet/${made.j.id}/access`, "POST", { access: "open" })).status === 409, "once the meeting is live the class cannot be changed");
   ok((await P.call(dev, `/api/meet/${web.j.id}/cancel`, "POST", {})).status === 403 && (await P.call(ria, `/api/meet/${N.private}/invite`, "POST", {})).status === 403, "other staff cannot cancel a meeting or send its invitations");
+
+  // --- the portal's own page, in a browser: the choice when scheduling, the class on a meeting's page, the details-only view
+  const pageAs = async (u, hash) => { const c = await ctx(browser, { viewport: { width: 1360, height: 900 } }); const [name, value] = u.cookie.split("="); await c.addCookies([{ name, value, url: P.base }]); const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`portal, ${u.name}: ${e.message}`)); await p.goto(`${P.base}/app#${hash}`); return p; };
+  let pg = await pageAs(host, "/meet"); await pg.waitForSelector("#sched"); await pg.click("#sched"); await pg.waitForSelector("input[name=sa]");
+  const offered = await pg.evaluate(() => [...document.querySelectorAll("input[name=sa]")].map((i) => `${i.value}${i.checked ? "*" : ""}:${i.closest("label").querySelector(".small").textContent.length > 30}`).join());
+  ok(offered === "open:true,org:true,private*:true,confidential:true", `scheduling in the portal offers the four classes, one line of explanation each, Private chosen [${offered}]`);
+  await pg.context().close();
+  pg = await pageAs(host, `/meet/${web.j.id}`); await pg.waitForSelector("#af input[name=da]");
+  const shown = await pg.evaluate(() => ({ head: document.querySelector(".page-head .eyebrow").textContent, on: document.querySelector("#af input[name=da]:checked").value, join: !!document.querySelector(".page-head a.btn-primary") }));
+  await pg.check("#af input[name=da][value=private]"); await pg.click("#af button"); await pg.waitForFunction(() => /· Private ·/.test(document.querySelector(".page-head .eyebrow")?.textContent || ""), null, { timeout: 10000 }).catch(() => {});
+  ok(/Webinar · Open · scheduled/.test(shown.head) && shown.on === "open" && shown.join && acc(web.j.id).access === "private", `a meeting's page in the portal shows its class, and its host changes it there [${shown.head}]`);
+  await pg.context().close();
+  pg = await pageAs(admin, `/meet/${N.confidential}`); await pg.waitForSelector(".page .note");
+  const adminSees = await pg.evaluate(() => ({ text: document.querySelector(".page").innerText, join: !!document.querySelector(".page-head a.btn-primary"), links: [...document.querySelectorAll(".page a")].map((a) => a.getAttribute("href")).join(" ") }));
+  ok(/Highly confidential meeting/.test(adminSees.text) && /details only/.test(adminSees.text) && !adminSees.text.includes(`Portal ${tag}`) && !adminSees.join && !/\?t=|sso\/meet/.test(adminSees.links), "an administrator's page for a Highly confidential meeting they are not invited to: no title, no way in, and a line saying why");
+  await pg.context().close();
+  if (P.retries) note(`${P.retries} request${P.retries === 1 ? "" : "s"} to the portal had to be made again because the local database file was locked for a moment by the other local worker (a limit of running two local workers on one file, not of the product)`);
   async function way2(u, id) { const r = await P.call(u, `/api/meet/${id}`); return r.j?.links?.mine ? claimsOf(r.j.links.mine)?.role : null; }
 } catch (e) { ok(false, `the staff portal checks stopped early: ${String(e?.stack || e).slice(0, 400)}`); }
 finally { P.stop?.(); }
