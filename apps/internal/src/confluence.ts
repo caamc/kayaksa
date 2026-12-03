@@ -267,7 +267,7 @@ confluence.get("/", async (c) => {
   if (due === "2026-11" || results.some((r: any) => r.id === due)) due = inc(due);
   const p = periodOf(due);
   const early = new Date().toISOString().slice(0, 10) <= p.toIso;
-  return c.json({ early, editions: [{ id: "2026-11", status: "released", spotlight_tool: "NexaPair UAE", builtIn: true, released_at: "2026-11-11" }, ...results.filter((r: any) => r.id !== "2026-11")], due, duePeriod: periodOf(due), rotation: ROTATION.map((r) => r.tool), canRelease: isSuper(c), ai: !!c.env.ANTHROPIC_API_KEY });
+  return c.json({ early, editions: [{ id: "2026-11", status: "released", spotlight_tool: "NexaPair UAE", builtIn: true, released_at: "2026-11-11" }, ...results.filter((r: any) => r.id !== "2026-11")], due, duePeriod: periodOf(due), rotation: ROTATION.map((r) => r.tool), canRelease: isSuper(c), ai: (await hub(c.env)).has("anthropic") });
 });
 
 confluence.post("/", async (c) => {
