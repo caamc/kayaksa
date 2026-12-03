@@ -1,0 +1,58 @@
+# Dependabot: weekly checks of the npm packages (the sites at the root, the desktop app) and of the
+# GitHub Actions the workflows use. It opens pull requests; it never merges or deploys anything.
+#
+# Security updates are grouped so one advisory wave arrives as one pull request per folder.
+# Ordinary version updates wait three days after a release (a new release is sometimes withdrawn);
+# security updates do not wait.
+#
+# Dependabot alerts and security updates are switched on in the repository settings
+# (Settings, Advanced Security), not in this file.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Kolkata }
+    open-pull-requests-limit: 5
+    versioning-strategy: increase
+    cooldown: { default-days: 3 }
+    labels: [dependencies]
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      cloudflare-tooling:
+        applies-to: version-updates
+        patterns: ["wrangler", "@cloudflare/*"]
+      browser-libraries:
+        applies-to: version-updates
+        patterns: ["jspdf", "svg2pdf.js", "dompurify", "marked", "pptxgenjs", "pdfjs-dist", "qrcode-generator", "leaflet", "cytoscape"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Kolkata }
+    open-pull-requests-limit: 5
+    cooldown: { default-days: 3 }
+    labels: [dependencies, desktop]
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      electron:
+        applies-to: version-updates
+        patterns: ["electron", "electron-*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Kolkata }
+    open-pull-requests-limit: 5
+    cooldown: { default-days: 3 }
+    labels: [dependencies, ci]
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      actions:
+        applies-to: version-updates
+        patterns: ["*"]

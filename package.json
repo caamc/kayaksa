@@ -1,5 +1,6 @@
 {
   "name": "kayaksa",
+  "version": "0.0.0",
   "private": true,
   "description": "Kayak Strategic Advisors: www, internal, learn, meet and graphiq sites on Cloudflare Workers",
   "workspaces": [
@@ -29,19 +30,23 @@
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261031.1",
+    "@cloudflare/workers-types": "5.20261127.1",
     "cytoscape": "3.35.0",
-    "dompurify": "3.3.0",
+    "dompurify": "3.5.0",
     "esbuild": "0.28.2",
-    "jspdf": "3.0.3",
+    "jspdf": "4.2.1",
     "leaflet": "1.9.4",
     "marked": "16.4.1",
     "pdfjs-dist": "6.5.438",
     "playwright": "1.63.0",
     "pptxgenjs": "4.0.1",
     "qrcode-generator": "1.5.2",
-    "svg2pdf.js": "2.6.0",
+    "svg2pdf.js": "2.9.0",
     "typescript": "5.9.3",
-    "wrangler": "4.150.0"
+    "wrangler": "4.169.1"
+  },
+  "overrides": {
+    "image-size": "2.2.0",
+    "ws": "8.23.1"
   }
 }

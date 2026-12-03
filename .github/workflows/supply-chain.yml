@@ -1,0 +1,71 @@
+# Supply chain: known advisories in what we install, and a list of everything installed (an SBOM).
+#
+# Runs on every pull request, every Monday and by hand. It installs exactly what package-lock.json
+# says, then:
+#   1. fails if a high or critical advisory affects a package the Workers run (`--omit=dev`);
+#   2. writes the full advisory report, including build and test tooling and the browser libraries
+#      copied into public/vendor (they are devDependencies, but they do reach browsers), as an
+#      artifact and as a summary. This part informs; it does not fail the run;
+#   3. writes a CycloneDX SBOM as an artifact.
+#
+# It reads the repository and nothing else: no secrets, no deployment, nothing published.
+name: supply-chain
+on:
+  pull_request:
+  schedule:
+    - cron: "30 1 * * 1" # Mondays 07:00 India time
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    name: advisories and SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install exactly what the lockfile says (no install scripts)
+        run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Full advisory report (does not fail the run)
+        if: always()
+        run: |
+          mkdir -p supply-chain
+          npm audit --json > supply-chain/npm-audit.json || true
+          node -e '
+            const a = JSON.parse(require("fs").readFileSync("supply-chain/npm-audit.json", "utf8"));
+            const v = (a.metadata && a.metadata.vulnerabilities) || {};
+            console.log("### Advisories in everything installed (sites, browser libraries, build and test tooling)\n");
+            console.log("| Critical | High | Moderate | Low |\n|---:|---:|---:|---:|");
+            console.log(`| ${v.critical ?? "?"} | ${v.high ?? "?"} | ${v.moderate ?? "?"} | ${v.low ?? "?"} |\n`);
+            const rows = Object.values(a.vulnerabilities || {});
+            if (rows.length) {
+              console.log("| Package | Severity | Direct | Fix |\n|---|---|---|---|");
+              for (const r of rows) console.log(`| ${r.name} | ${r.severity} | ${r.isDirect ? "yes" : "no"} | ${r.fixAvailable ? (r.fixAvailable.name ? r.fixAvailable.name + " " + r.fixAvailable.version : "yes") : "none yet"} |`);
+              console.log("\nThe browser libraries (jspdf, svg2pdf.js, dompurify, marked, pptxgenjs, pdfjs-dist, qrcode-generator, leaflet, cytoscape) are copied into public/vendor and reach browsers: treat an advisory in one of them as affecting a released site.");
+            } else console.log("None.");
+          ' >> "$GITHUB_STEP_SUMMARY"
+      - name: SBOM (CycloneDX)
+        if: always()
+        run: |
+          mkdir -p supply-chain
+          npm sbom --sbom-format cyclonedx > supply-chain/sbom.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: supply-chain
+          path: |
+            supply-chain/npm-audit.json
+            supply-chain/sbom.cdx.json
+          if-no-files-found: warn
+          retention-days: 90
+      - name: No high or critical advisory in what the Workers run
+        run: npm audit --omit=dev --audit-level=high
