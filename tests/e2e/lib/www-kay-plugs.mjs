@@ -3,9 +3,11 @@
 //
 // The first check always runs. The rest need a SEEDED run, because the website has no page that writes
 // these rows: only the staff portal does, through its binding to the website's database. A seeded run is:
-//   - apps/www/.dev.vars holds KAY_VOICE_KEY (the secret the website shares with the portal), and
+//   - apps/www/.dev.vars holds KAY_VOICE_KEY (the secret the website shares with the portal), and the site
+//     was started from a config file inside apps/www, because wrangler reads .dev.vars beside the config
+//     (started from a config elsewhere, the site has no shared secret and correctly runs as deployed), and
 //   - KAY_SEED holds the wrangler options that reach the website's LOCAL database, for example
-//       KAY_SEED="-c /path/to/www.wrangler.json --persist-to /path/to/state"
+//       KAY_SEED="-c apps/www/wrangler.local.jsonc"
 // The suite then writes, with `wrangler d1 execute --local`, the same rows the portal writes: a sealed
 // "OpenAI-compatible model" connection that points at a stand-in server on this machine, the choice that
 // Kay's answers use it, and one approved teaching item. No real provider is reached: results are SIMULATED.
