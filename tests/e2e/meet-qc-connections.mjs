@@ -13,7 +13,8 @@
 // what the page then builds (SIMULATED). Town halls (Cloudflare Realtime) are not exercised at all here.
 //
 // Run with `npm run e2e -- meet-qc-connections`. MEET_CONN_ONLY=a,b limits it to those scenarios, and
-// MEET_CONN_REPEAT=20 repeats each of them (used to measure how reliably a repair works).
+// MEET_CONN_REPEAT=20 repeats each of them (used to measure how reliably a repair works). The runner reports
+// such a partial run as "pinned checks did not run", which is true and expected: read the suite's own lines.
 import { launch, joinRoom, frames, fakeScreens, socket, newMeeting, toasts, ok, note, summary, sleep } from "./lib/meet.mjs";
 
 const { LIMITS: L, giveUpWithin } = await import(new URL("../../apps/meet/public/assets/watchdog.js", import.meta.url).href);
@@ -346,7 +347,10 @@ if (want("d")) {
 // ---------------------------------------------------------------- f. the relay (SIMULATED: no relay exists here)
 if (want("f")) {
   console.log("f. The server offers a relay: the later repairs go through the relay only (SIMULATED relay)");
-  const TURN = "turn:127.0.0.1:9?transport=udp"; // nothing listens there
+  // A relay that is not there: an address reserved for documentation, which nothing answers on. (Not a closed
+  // port on this machine: a relay that actively refuses stops headless Chromium connecting by any route, even
+  // directly, which is a property of the browser on one machine and would hide what is being checked here.)
+  const TURN = "turn:192.0.2.1:3478?transport=udp";
   const relayOffered = (p) => p.route("**/api/ice/**", (r) => r.fulfill({ json: { iceServers: [{ urls: ["stun:stun.cloudflare.com:3478"] }, { urls: [TURN], username: "test", credential: "test" }], relay: true } }));
   const { a, b, t0 } = await two({ hold: true, also: relayOffered });
   const lost = (p, id) => p.waitForFunction((id) => /Connection lost/.test(document.querySelector(`.tile[data-k="${id}"] .cx`)?.textContent || ""), id, { timeout: STOP_MS + 5000 }).then(() => Date.now() - t0).catch(() => null);
@@ -363,6 +367,7 @@ if (want("f")) {
   await a.click(`.tile[data-k="${idOf(b)}"] [data-retry]`);
   const t = Math.max((await connectedAfter(a, backAt, 15000)) ?? Infinity, (await connectedAfter(b, backAt, 3000)) ?? Infinity);
   ok(t <= 6000, `one of them chooses Try again: a new connection is made at once and connects ${(t / 1000).toFixed(1)} s later (limit 6 s)`);
+  if (!(t <= 6000)) note(`f: repairs ${JSON.stringify([fixes(a), fixes(b)])}; built ${JSON.stringify([(await made(a)).map((x) => x.policy), (await made(b)).map((x) => x.policy)])}; now ${JSON.stringify([await statesNow(a), await statesNow(b)])}; labels "${await label(a, idOf(b))}" / "${await label(b, idOf(a))}"`);
   ok((await made(a)).at(-1).policy === "all" && (await made(b)).at(-1).policy === "all" && (await allFlowing([a, b], 8000)), "that new connection is an ordinary one (the relay is not kept for good), and both have picture and sound");
   await closeAll(a, b);
 }
