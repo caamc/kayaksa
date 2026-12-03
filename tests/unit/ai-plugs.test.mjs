@@ -15,7 +15,7 @@ const bundle = (src, name) => {
 };
 const P = await bundle("../../packages/core/src/aiplugs.ts", "aiplugs");
 
-const DEPLOYED = "sk-ant-deployed-0000000000000000", PLUG = "sk-ant-plugged-1111111111111111", OWN = "own-model-token-2222222222";
+const DEPLOYED = "made-up-deployed-key-0000000000000000", PLUG = "made-up-plugged-key-1111111111111111", OWN = "own-model-token-2222222222";
 const state = (keys = {}, routes = {}) => ({ keys, routes, problem: "" });
 const plug = (key, url = "", model = "") => ({ key, url, model });
 
