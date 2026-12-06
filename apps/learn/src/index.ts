@@ -12,12 +12,19 @@ import { getCatalog } from "../../../packages/learnkit/src/catalog";
 import { PRICING, GRIEVANCE } from "../../../packages/learnkit/src/pricing";
 import { entitlements, type PayEnv } from "../../../packages/learnkit/src/commerce";
 import { payApi, invoicePage, razorpayWebhook } from "./pay";
+import { readMember, packageKey, cleanPath, contentType, speakUpSafeCode } from "../../../packages/learnkit/src/academy";
+import { academyCertificatePdf } from "../../../packages/learnkit/src/certificate-academy";
 
 interface Env extends MailEnv, PayEnv {
   LEARN_SALES_TO?: string;
   DB: D1Database;
   ASSETS: Fetcher;
   SITE_URL: string;
+  /** Private bucket holding the SpeakUpSafe Academy SCORM packages, one "<CODE>.zip" per course. */
+  ACADEMY?: R2Bucket;
+  /** SpeakUpSafe's public certificate check, for SafeLearn certificates whose QR code opens /verify here. */
+  SPEAKUPSAFE_CHECK_API?: string;
+  SPEAKUPSAFE_TEST_CHECK_API?: string;
 }
 type C = { Bindings: Env };
 
@@ -26,7 +33,7 @@ const GENERIC = "Email or password is not correct.";
 const app = new Hono<C>();
 
 // Razorpay Checkout runs in an iframe from checkout.razorpay.com.
-app.use("*", securityHeaders({ script: ["https://checkout.razorpay.com"], frame: ["https://api.razorpay.com", "https://checkout.razorpay.com"], connect: ["https://api.razorpay.com", "https://lumberjack.razorpay.com"], img: ["https://cdn.razorpay.com"] }));
+app.use("*", securityHeaders({ script: ["https://checkout.razorpay.com"], frame: ["'self'", "https://api.razorpay.com", "https://checkout.razorpay.com"], connect: ["https://api.razorpay.com", "https://lumberjack.razorpay.com"], img: ["https://cdn.razorpay.com"] }));
 app.post("/hooks/razorpay", razorpayWebhook);
 // Cookieless page statistics, read by the internal dashboards.
 app.post("/api/a", (c) => statsBeacon(c, c.env.DB, "kayak-learn"));
@@ -246,7 +253,37 @@ app.route("/api/learn", learnApi({
   },
   verifyBase: (c) => `${site(c)}/verify/`,
   entitlements: (c, l) => entitlements(c.env.DB, l.id),
+  academy: { bucket: (c) => c.env.ACADEMY, certificate: academyCertificatePdf },
 }));
+
+// ---------------------------------------------------------------- SpeakUpSafe Academy packages
+// The course player and its files, read out of the course's zip in the private ACADEMY bucket. Only a signed-in
+// learner enrolled in the course gets them, and only inside this site's own pages (the player runs in a frame
+// on the course page, which supplies its SCORM connection).
+const ACADEMY_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+app.get("/academy/:code/*", async (c) => {
+  const code = c.req.param("code");
+  const crs = getCatalog().courses.find((x) => x.academy?.code === code);
+  const plain = (t: string, status: number) => new Response(t, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" } });
+  if (!crs || !c.env.ACADEMY) return plain("Not found.", 404);
+  const u = await currentUser(c);
+  if (!u) return plain("Sign in to Kayak Learn to open this course.", 401);
+  if (!(await entitlements(c.env.DB, u.id)).has(crs.id)) return plain("Enrol in this course to open it.", 402);
+  const name = cleanPath(c.req.path.slice(`/academy/${code}/`.length));
+  if (!name) return plain("Not found.", 404);
+  const rm = /^bytes=(\d+)-(\d*)$/.exec(c.req.header("Range") || "");
+  const range = rm ? { start: Number(rm[1]), end: rm[2] ? Number(rm[2]) : Number.MAX_SAFE_INTEGER } : undefined;
+  const m = await readMember(c.env.ACADEMY, packageKey(code), name, range);
+  if (!m) return plain("Not found.", 404);
+  const h = new Headers({
+    "Content-Type": contentType(name), ETag: m.etag, "Cache-Control": name.endsWith(".html") || name === "course.js" ? "private, no-cache" : "private, max-age=86400",
+    "Content-Security-Policy": ACADEMY_CSP, "X-Frame-Options": "SAMEORIGIN", "X-Robots-Tag": "noindex, nofollow", "Cross-Origin-Resource-Policy": "same-origin",
+  });
+  if (c.req.header("If-None-Match") === m.etag && !m.range) { m.body.cancel(); return new Response(null, { status: 304, headers: h }); }
+  if (/\.(mp4|webm|mp3)$/.test(name)) h.set("Accept-Ranges", "bytes");
+  if (m.range) { h.set("Content-Range", `bytes ${m.range.start}-${m.range.end}/${m.size}`); h.set("Content-Length", String(m.range.end - m.range.start + 1)); return new Response(m.body, { status: 206, headers: h }); }
+  return new Response(m.body, { status: 200, headers: h });
+});
 app.route("/api/pay", payApi(currentUser, site));
 app.get("/invoice/:id", (c) => invoicePage(c, currentUser));
 // ---------------------------------------------------------------- consumer grievances
@@ -293,15 +330,26 @@ const footer = () => `<footer class="lfoot"><div class="page"><div class="row be
 
 async function verifyHtml(c: any, id: string | null) {
   if (!id) {
-    return shellPage("Verify a certificate · Kayak Learn", `<div class="page lesson"><div class="stack-sm"><span class="eyebrow">Certificate verification</span><h1>Verify a Kayak certificate</h1><p class="lead">Enter the certificate ID printed at the foot of the certificate, for example <code>KSA-7Q4M-2KXD</code>.</p></div>
-      <form class="row" method="get" action="/verify/lookup"><input class="input" name="id" required maxlength="20" placeholder="KSA-XXXX-XXXX" style="flex:1 1 240px;text-transform:uppercase" aria-label="Certificate ID"><button class="btn btn-primary" type="submit">Verify</button></form></div>`, "Check that a Kayak Learn certificate of participation is genuine.");
+    return shellPage("Verify a certificate · Kayak Learn", `<div class="page lesson"><div class="stack-sm"><span class="eyebrow">Certificate verification</span><h1>Verify a Kayak certificate</h1><p class="lead">Enter the certificate ID printed on the certificate, for example <code>KSA-7Q4M-2KXD</code> or <code>SUA-7Q4M-2KXD</code>. For a SpeakUpSafe SafeLearn certificate, enter its check code, such as <code>ABCDE-FGHIJ-KLMNO-PQRST</code>, or scan its QR code.</p></div>
+      <form class="row" method="get" action="/verify/lookup"><input class="input" name="id" required maxlength="32" placeholder="KSA-XXXX-XXXX" style="flex:1 1 240px;text-transform:uppercase" aria-label="Certificate ID"><button class="btn btn-primary" type="submit">Verify</button></form></div>`, "Check that a Kayak Learn certificate of participation is genuine.");
   }
-  const clean = id.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20);
-  const row = await c.env.DB.prepare("SELECT id, kind, ref_id, holder, title, issued_at FROM certificates WHERE id = ?").bind(clean).first();
+  const clean = id.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+  const row = await c.env.DB.prepare("SELECT id, kind, ref_id, holder, title, issued_at, score FROM certificates WHERE id = ?").bind(clean).first();
+  const sus = !row ? speakUpSafeCode(clean) : null;
+  if (sus) return speakUpSafeVerify(c, sus, c.req.query("env") === "test");
   if (!row) {
     return shellPage("Certificate not found · Kayak Learn", `<div class="page lesson"><div class="note danger stack-sm"><h2>No certificate with ID ${esc(clean)}</h2><p>Check the ID and try again. If you believe a certificate is genuine but it does not appear here, write to learn@kayaksa.com.</p></div><a class="btn btn-ghost" href="/verify">Try another ID</a></div>`);
   }
   const date = new Date(row.issued_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
+  const am = row.kind === "course" ? getCatalog().courses.find((x) => x.id === row.ref_id)?.academy : null;
+  if (am) {
+    return shellPage(`${row.holder} · Verified certificate · SpeakUpSafe Academy with Kayak Learn`, `<div class="page lesson"><div class="verify-card stack">
+    <div class="row" style="gap:14px;align-items:center"><img src="/academy-badges/${esc(am.code)}.png" alt="" width="84" height="84"><div class="stack-sm"><span class="badge ok">Verified genuine</span><span class="eyebrow">Certificate of completion · SpeakUpSafe Academy with Kayak Learn</span></div></div>
+    <h1>${esc(row.holder)}</h1>
+    <p class="lead">completed the course <b>${esc(row.title)}</b> (${esc(am.code)}) on ${esc(date)}${row.score != null ? `, with ${Number(row.score)}% in the final assessment` : ""}.</p>
+    <dl class="kv"><dt>Certificate ID</dt><dd><code>${esc(row.id)}</code></dd><dt>Issued by</dt><dd>SpeakUpSafe Academy (Kayak Innovations (OPC) Private Limited) with Kayak Learn (Kayak Strategic Advisors Private Limited)</dd><dt>Signed by</dt><dd>Anuj Matushankar Choudhary, Founder, SpeakUpSafe</dd><dt>Course</dt><dd>${esc(am.code)} · version ${esc(am.version)}</dd></dl>
+    <p class="small muted">A certificate of completion confirms that the holder finished every module and passed the final assessment. It is not a professional qualification.</p></div></div>`, `Verified SpeakUpSafe Academy certificate for ${row.holder}.`);
+  }
   return shellPage(`${row.holder} · Verified certificate · Kayak Learn`, `<div class="page lesson"><div class="verify-card stack">
     <span class="badge ok">Verified genuine</span><span class="eyebrow">Certificate of participation</span><h1>${esc(row.holder)}</h1>
     <p class="lead">completed the ${row.kind === "path" ? "learning path" : "course"} <b>${esc(row.title)}</b> on ${esc(date)}.</p>
@@ -309,7 +357,46 @@ async function verifyHtml(c: any, id: string | null) {
     <p class="small muted">A certificate of participation confirms that the holder completed every lesson and passed the assessment. It is not a professional qualification.</p></div></div>`, `Verified Kayak Learn certificate for ${row.holder}.`);
 }
 app.get("/verify", async (c) => c.html(await verifyHtml(c, null)));
-app.get("/verify/lookup", (c) => c.redirect(`/verify/${encodeURIComponent((c.req.query("id") || "").trim().toUpperCase().slice(0, 20))}`, 302));
+app.get("/verify/lookup", (c) => c.redirect(`/verify/${encodeURIComponent((c.req.query("id") || "").trim().toUpperCase().replace(/\s+/g, "").slice(0, 32))}`, 302));
+
+/**
+ * A SpeakUpSafe SafeLearn certificate. Its QR code opens learn.kayaksa.com/verify/<code>; the answer comes from
+ * SpeakUpSafe's own public check, which says whether the code is genuine, whether the record still matches what
+ * was sealed at issue, and what the certificate prints. Nothing is stored here. Certificates from SpeakUpSafe's
+ * test site carry ?env=test and are labelled as test certificates.
+ */
+async function speakUpSafeVerify(c: any, code: string, test: boolean) {
+  const base = String((test ? c.env.SPEAKUPSAFE_TEST_CHECK_API : c.env.SPEAKUPSAFE_CHECK_API) || "").replace(/\/$/, "");
+  const shown = code.match(/.{5}/g)!.join("-");
+  const title = "SpeakUpSafe SafeLearn certificate · SpeakUpSafe Academy with Kayak Learn";
+  const unavailable = () => shellPage(title, `<div class="page lesson"><div class="note warn stack-sm"><h2>We could not check this certificate right now</h2><p>Please try again in a few minutes. Code <code>${esc(shown)}</code>.</p></div></div>`);
+  if (!base) return unavailable();
+  let r: Response;
+  try { r = await fetch(`${base}/public/v1/website/training-certificates/${encodeURIComponent(code)}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) }); }
+  catch { return unavailable(); }
+  if (r.status >= 500 || r.status === 429) return unavailable();
+  const a: any = await r.json().catch(() => ({}));
+  const testNote = test ? `<div class="note warn"><b>Test certificate.</b> This certificate was issued on SpeakUpSafe's test site, not to a real learner.</div>` : "";
+  if (!a.genuine) {
+    return shellPage(title, `<div class="page lesson"><div class="note danger stack-sm"><h2>No certificate with code ${esc(shown)}</h2><p>Check the code and try again. A code is 20 letters and digits, printed in groups of five. If you believe the certificate is genuine, write to the organisation that issued it.</p></div>${testNote}<a class="btn btn-ghost" href="/verify">Try another code</a></div>`);
+  }
+  if (a.matches === false) {
+    return shellPage(title, `<div class="page lesson"><div class="note danger stack-sm"><h2>This certificate's record has changed since it was issued</h2><p>The code is genuine, but SpeakUpSafe's record no longer matches what was sealed when the certificate was issued, so its details are not shown. Ask the issuing organisation's learning owner.</p></div>${testNote}</div>`);
+  }
+  const pr = a.printed || {};
+  const d = (x: string) => (x ? new Date(x).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }) : "");
+  const standing: Record<string, [string, string]> = { valid: ["ok", "Valid"], expired: ["warn", "Run out"], replaced: ["warn", "Replaced by a newer certificate"], withdrawn: ["danger", "Withdrawn"] };
+  // A SpeakUpSafe Academy course taken in SafeLearn: co-branded, with the course's badge.
+  const ac = pr.academy && /^[A-Z0-9-]{3,20}$/.test(String(pr.academy.code || "")) ? String(pr.academy.code) : "";
+  const [cls, label] = standing[String(a.standing || "valid")] || ["ok", "Genuine"];
+  const rows: [string, string][] = [["Certificate", pr.heading], ["Organisation", pr.company], ["Issued", d(pr.issued_at)], ["Valid until", d(pr.expires_at)], ["Score", pr.score != null ? `${pr.score}%` : ""], ["Reference", pr.ref], ["Law", pr.law], ["Signed by", pr.signed_by], ["Check code", shown]];
+  return shellPage(`${pr.learner || "Certificate"} · ${title}`, `<div class="page lesson"><div class="verify-card stack">
+    <div class="row" style="gap:12px;align-items:center">${ac ? `<img src="/academy-badges/${esc(ac)}.png" alt="" width="72" height="72">` : ""}<div class="stack-sm"><span class="badge ${cls}">${esc(label)}</span><span class="eyebrow">${ac ? `Certificate of completion · SpeakUpSafe Academy with Kayak Learn · ${esc(ac)}` : "SpeakUpSafe SafeLearn"} · checked with SpeakUpSafe</span></div></div>
+    <h1>${esc(pr.learner || "")}</h1><p class="lead">completed <b>${esc(pr.course || "")}</b>${pr.issued_at ? ` on ${esc(d(pr.issued_at))}` : ""}.</p>${testNote}
+    <dl class="kv">${rows.filter((x) => x[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${k === "Check code" ? `<code>${esc(v)}</code>` : esc(v)}</dd>`).join("")}</dl>
+    ${a.code_added_later ? `<p class="small muted">This certificate's check code was added after it was issued.</p>` : ""}
+    <p class="small muted">SpeakUpSafe SafeLearn certificates are issued by the learner's organisation on SpeakUpSafe, a product of Kayak Innovations (OPC) Private Limited. This page shows what SpeakUpSafe's own check returns and nothing more.</p></div></div>`, `SpeakUpSafe SafeLearn certificate check.`);
+}
 app.get("/verify/:id", async (c) => {
   const r = c.html(await verifyHtml(c, c.req.param("id")));
   return r;

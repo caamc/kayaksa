@@ -185,6 +185,8 @@ jobs:
           KAYAK_GSTIN: ${{ secrets.KAYAK_GSTIN }}
         run: |
           set -e
+          # SpeakUpSafe Academy course packages: a private bucket, filled with scripts/academy-upload.mjs (docs/speakupsafe-academy.md).
+          npx wrangler r2 bucket list | grep -qE "^name:\s+kayaksa-learn-academy$" || npx wrangler r2 bucket create kayaksa-learn-academy --location apac
           npx wrangler deploy -c apps/learn/wrangler.jsonc
           node scripts/secrets.mjs RESEND_API_KEY RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET KAYAK_GSTIN > /tmp/s.json
           [ "$(cat /tmp/s.json)" = "{}" ] || npx wrangler secret bulk /tmp/s.json --name kayaksa-learn; rm -f /tmp/s.json

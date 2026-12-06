@@ -84,3 +84,11 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 :root[data-theme="dark"] .lhead .ksa-logo img.kl-dark{display:block}:root[data-theme="dark"] .lhead .ksa-logo img.kl-light{display:none}
 .kl-anim{width:min(84%,400px);filter:drop-shadow(0 10px 40px #17807E55)}
 .lhero.kl-intro .stats{gap:22px 30px}
+
+/* SpeakUpSafe Academy: course badge on cards, and the course player frame */
+.course-card { position: relative; }
+.course-card .ac-badge { position: absolute; top: 18px; right: 14px; width: 58px; height: 58px; }
+.course-card .ac-badge ~ .eyebrow, .course-card .ac-badge ~ h3 { padding-right: 64px; }
+.ac-play { max-width: 1280px; }
+.ac-frame { display: block; width: 100%; height: calc(100vh - 150px); height: calc(100dvh - 150px); min-height: 560px; border: 1px solid var(--line); border-radius: 14px; background: #fff; margin-top: 10px; }
+@media (max-width: 640px) { .ac-frame { height: calc(100dvh - 110px); min-height: 480px; border-radius: 10px; } }
