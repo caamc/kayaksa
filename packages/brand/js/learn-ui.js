@@ -41,6 +41,9 @@ export async function renderLearn(main, route, opts) {
   await Promise.all([catalog(opts.apiBase), me(opts.apiBase, true)]);
   const [kind, id, sub, subId] = route;
   if (kind === "path") return pathPage(main, id, opts);
+  const ac = kind === "course" && CAT.courses.find((x) => x.id === id && x.academy);
+  if (ac && (sub === "play" || sub === "lesson")) return playPage(main, id, opts);
+  if (ac && sub === "quiz") return academyExamPage(main, id, opts);
   if (kind === "course" && sub === "lesson") return lessonPage(main, id, subId, opts);
   if (kind === "course" && sub === "quiz") return quizPage(main, id, opts);
   if (kind === "course") return coursePage(main, id, opts);
@@ -62,8 +65,9 @@ const L = (opts, ...p) => `${opts.base}/${p.join("/")}`.replace(/\/+/g, "/").rep
 function courseCard(c, opts) {
   const t = topicOf(c.topic), s = courseState(c);
   return `<a class="course-card" href="${L(opts, "course", c.id)}"><span class="band-top" style="background:${esc(t.color)}"></span><div class="body">
+    ${c.academy ? `<img class="ac-badge" src="/academy-badges/${esc(c.academy.code)}.png" alt="" width="64" height="64" loading="lazy">` : ""}
     <span class="eyebrow" style="color:${esc(t.color)}">${esc(t.name)}${c.audience === "internal" ? " · Kayak staff" : ""}</span><h3>${esc(c.title)}</h3><p class="small muted">${esc(c.summary)}</p>
-    <div class="row small faint" style="margin-top:auto">${ico("clock")} ${mins(c.minutes)} · ${c.lessons.length} lessons · ${esc(c.level)}</div>
+    <div class="row small faint" style="margin-top:auto">${ico("clock")} ${mins(c.minutes)} · ${c.lessons.length} ${c.academy ? "modules with videos" : "lessons"} · ${esc(c.level)}</div>
     ${paid() ? (owns(c.id) ? `<span class="badge accent">Enrolled</span>` : priceTag("course", c.id)) : ""}
     ${ME.signedIn && s.pct ? `<div class="progress" aria-label="${s.pct}% complete"><i style="width:${s.pct}%"></i></div>` : ""}
     ${s.cert ? `<span class="badge ok">${ico("award")} Certificate earned</span>` : ""}</div></a>`;
@@ -116,6 +120,7 @@ function pathPage(main, id, opts) {
 function coursePage(main, id, opts) {
   const c = CAT.courses.find((x) => x.id === id);
   if (!c) return (main.innerHTML = `<div class="page"><div class="empty">Course not found.</div></div>`);
+  if (c.academy) return academyCoursePage(main, c, opts);
   const t = topicOf(c.topic), s = courseState(c);
   const nextLesson = c.lessons.find((l) => !s.done.has(l.id)) || c.lessons[0];
   const allDone = s.lessons === c.lessons.length;
@@ -220,4 +225,145 @@ async function bytePage(main, id, opts) {
 function certsPage(main, opts) {
   main.innerHTML = `<div class="page"><a href="${L(opts)}" class="small">${ico("chevron")} All learning</a><div class="stack-sm"><span class="eyebrow">Certificates</span><h1>My certificates</h1><p class="lead">Each certificate carries an ID that anyone can verify at learn.kayaksa.com/verify.</p></div>
     ${ME.certificates.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Title</th><th>Type</th><th>Issued</th><th>ID</th><th></th></tr></thead><tbody>${ME.certificates.map((c) => `<tr><td><b>${esc(c.title)}</b></td><td>${c.kind === "path" ? "Learning path" : "Course"}</td><td>${new Date(c.issued_at).toLocaleDateString("en-IN")}</td><td><code>${esc(c.id)}</code></td><td><a class="btn btn-ghost btn-sm" href="${opts.apiBase}/certificates/${c.id}/pdf">${ico("download")} PDF</a></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No certificates yet. Finish a course and pass its assessment to earn one.</div>`}</div>`;
+}
+
+// ---------------------------------------------------------------- SpeakUpSafe Academy
+// An Academy course is a SCORM package. It plays in a frame on this site, and this page gives it the SCORM 1.2
+// connection it looks for (window.API): progress is saved on the server so the learner can carry on anywhere,
+// and Kayak Learn's own extension (API.kayakLearn) is told when each module is opened and finished. The final
+// assessment is drawn, held and marked on the server.
+
+const AC_RULES = (c) => `${c.quiz.count} questions drawn from a bank of 100 · pass mark ${c.quiz.pass}% · ${c.quiz.attempts} attempts`;
+
+function academyCoursePage(main, c, opts) {
+  const s = courseState(c);
+  const allDone = s.lessons === c.lessons.length;
+  const enrolled = owns(c.id);
+  main.innerHTML = `<div class="page"><a href="${L(opts)}" class="small">${ico("chevron")} All learning</a>
+    <div class="split"><div class="stack">
+      <div class="row" style="gap:14px;align-items:center;flex-wrap:nowrap"><img src="/academy-badges/${esc(c.academy.code)}.png" alt="" width="88" height="88"><div class="stack-sm"><span class="eyebrow" style="color:#0155D6">SpeakUpSafe Academy with Kayak Learn · ${esc(c.academy.code)} · ${esc(c.level)}</span><h1 style="margin:0">${esc(c.title)}</h1></div></div>
+      <p class="lead">${esc(c.summary)}</p>
+      <div class="row small muted">${ico("clock")} ${mins(c.minutes)} · ${c.lessons.length} modules · ${AC_RULES(c)}</div>
+      <div class="card stack-sm"><h3>You will be able to</h3><ul style="margin:0;padding-left:18px">${c.outcomes.map((o) => `<li>${esc(o)}</li>`).join("")}</ul></div>
+      <div class="card stack-sm"><h3>How it works</h3><ul style="margin:0;padding-left:18px"><li>Each module has a video you cannot skip forward, a quiz round, a reading, a second quiz round and a short game. Get 2 of 3 right in each round; if both tries miss, the module starts again from its video.</li><li>When every module is finished, the final assessment opens here: ${AC_RULES(c)}. Questions and answer order change on every attempt.</li><li>Pass to receive a certificate of completion from SpeakUpSafe Academy and Kayak Learn, signed by Anuj Matushankar Choudhary, Founder, SpeakUpSafe, with a QR code anyone can scan to check it, and a digital badge.</li></ul></div>
+      ${s.cert ? `<div class="note ok row between"><span>${ico("award")} Certificate earned.</span><a class="btn btn-primary btn-sm" href="${opts.apiBase}/certificates/${s.cert.id}/pdf">${ico("download")} Download certificate</a></div>` : ""}
+      ${enrolled ? `<div class="row">${ME.signedIn || !opts.signIn ? `<a class="btn btn-primary" href="${L(opts, "course", c.id, "play")}">${ico("play")} ${s.lessons ? "Continue in the course player" : "Start the course"}</a>` : `<button class="btn btn-primary" id="si">Sign in to start</button>`}
+      ${allDone || s.quiz ? `<a class="btn btn-ghost" href="${L(opts, "course", c.id, "quiz")}">${ico("check")} Final assessment</a>` : ""}</div>` : ""}
+      ${paid() && enrolled ? `<p class="small muted">${ico("check")} You are enrolled. <a href="#/purchases">Purchases and invoices</a></p>` : ""}
+    </div>
+    <div class="stack">
+    ${paid() && !enrolled ? `<div class="buy stack-sm"><span class="eyebrow">Enrol</span>${priceTag("course", c.id, true)}
+      <ul class="incl"><li>${ico("check")} ${c.lessons.length} video modules with quiz rounds, readings and games, ${mins(c.minutes)}</li><li>${ico("check")} Final assessment: ${AC_RULES(c)}</li><li>${ico("check")} Co-branded certificate of completion with a QR check, and a digital badge</li><li>${ico("check")} The full awareness-bytes library</li><li>${ico("check")} ${CAT.pricing.accessMonths} months' access · GST invoice</li></ul>
+      <button class="btn btn-accent btn-block" data-enrol="course:${esc(c.id)}">Enrol now ${ico("arrow")}</button>
+      ${(CAT.paths.find((p) => p.courses.includes(c.id))) ? `<a class="small" href="${L(opts, "path", CAT.paths.find((p) => p.courses.includes(c.id)).id)}">Or take the full programme</a>` : ""}
+      <span class="small faint">Secure payment by card, UPI or net banking. You see the full amount with GST before you pay. <a href="#/terms">Honest pricing, terms and refunds</a></span></div>` : ""}
+    <div class="card stack-sm"><h3>Modules</h3><ol style="list-style:none;margin:0;padding:0">${c.lessons.map((l, i) => `<li style="border-bottom:1px solid var(--line)"><a class="row" style="padding:12px 4px;text-decoration:none;color:var(--fg);flex-wrap:nowrap" href="${L(opts, "course", c.id, "play")}"><span class="badge ${s.done.has(l.id) ? "ok" : ""}">${s.done.has(l.id) ? "Done" : i + 1}</span><span style="flex:1">${esc(l.title)}</span><span class="small faint">${l.minutes} min</span>${enrolled ? "" : lock()}</a></li>`).join("")}
+      <li><a class="row" style="padding:12px 4px;text-decoration:none;color:var(--fg)" href="${L(opts, "course", c.id, "quiz")}"><span class="badge ${s.quiz?.passed ? "ok" : "accent"}">${s.quiz?.passed ? "Passed" : "Exam"}</span><span style="flex:1">Final assessment · ${c.quiz.count} questions${s.quiz ? ` · best ${s.quiz.best}%` : ""}</span>${enrolled ? "" : lock()}</a></li></ol></div></div></div></div>`;
+  $("#si")?.addEventListener("click", opts.signIn);
+}
+
+let PLAYER_FLUSH = null;
+async function playPage(main, cid, opts) {
+  const c = CAT.courses.find((x) => x.id === cid);
+  if (!owns(cid)) return paywall(main, c, opts);
+  if (!ME.signedIn) { main.innerHTML = `<div class="page"><div class="empty stack" style="align-items:center"><p>Sign in to open the course player.</p>${opts.signIn ? `<button class="btn btn-primary" id="si">Sign in</button>` : ""}</div></div>`; $("#si")?.addEventListener("click", opts.signIn); return; }
+  const info = await api(`${opts.apiBase}/courses/${cid}/academy`);
+  if (!info.available) {
+    main.innerHTML = `<div class="page lesson"><a href="${L(opts, "course", cid)}" class="small">${ico("chevron")} ${esc(c.title)}</a><div class="note warn stack-sm"><h2>This course is being prepared</h2><p>Its course player is being published. Please try again a little later, or write to learn@kayaksa.com.</p></div></div>`;
+    return;
+  }
+  installScorm(cid, info, opts);
+  main.innerHTML = `<div class="page ac-play"><div class="row between"><a href="${L(opts, "course", cid)}" class="small">${ico("chevron")} ${esc(c.title)}</a><span class="small faint">Your progress is saved as you go.</span></div>
+    <iframe class="ac-frame" src="${esc(info.src)}" title="${esc(c.title)}: course player" allow="fullscreen" allowfullscreen referrerpolicy="same-origin"></iframe></div>`;
+}
+
+function installScorm(cid, info, opts) {
+  if (PLAYER_FLUSH) PLAYER_FLUSH(true);
+  const name = String(info.student.name || "").trim();
+  const parts = name.split(/\s+/);
+  const vals = {
+    "cmi.core.student_id": info.student.id,
+    "cmi.core.student_name": parts.length > 1 ? `${parts.slice(-1)[0]}, ${parts.slice(0, -1).join(" ")}` : name,
+    "cmi.core.lesson_status": info.state.status || "not attempted", "cmi.core.entry": info.state.data ? "resume" : "ab-initio",
+    "cmi.core.lesson_mode": "normal", "cmi.core.credit": "credit", "cmi.suspend_data": info.state.data || "", "cmi.core.lesson_location": "",
+    "cmi.core.score.raw": "", "cmi.core.score.min": "0", "cmi.core.score.max": "100", "cmi.launch_data": "",
+  };
+  let dirty = false, timer = 0, last = 0, live = true;
+  const send = (keepalive) => {
+    if (!dirty) return;
+    dirty = false;
+    fetch(`${opts.apiBase}/courses/${encodeURIComponent(cid)}/academy/state`, { method: "PUT", credentials: "same-origin", keepalive: !!keepalive, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: vals["cmi.suspend_data"], status: vals["cmi.core.lesson_status"] }) })
+      .then((r) => { if (!r.ok) dirty = true; }).catch(() => { dirty = true; });
+  };
+  const commit = () => { clearTimeout(timer); const now = Date.now(); if (now - last > 8000) { last = now; send(); } else timer = setTimeout(() => { last = Date.now(); send(); }, 8000); };
+  const leave = () => { if (!location.hash.includes(`/course/${cid}/play`) && !location.hash.includes(`/course/${cid}/lesson`)) { PLAYER_FLUSH?.(true); } };
+  PLAYER_FLUSH = (keepalive) => { clearTimeout(timer); send(keepalive); if (keepalive) { live = false; removeEventListener("hashchange", leave); removeEventListener("pagehide", onHide); PLAYER_FLUSH = null; } };
+  const onHide = () => send(true);
+  addEventListener("hashchange", leave);
+  addEventListener("pagehide", onHide);
+  const post = (path, body) => api(`${opts.apiBase}${path}`, { body });
+  window.API = {
+    LMSInitialize: () => "true",
+    LMSFinish: () => { send(true); return "true"; },
+    LMSGetValue: (k) => (k in vals ? String(vals[k]) : ""),
+    LMSSetValue: (k, v) => { if (!live) return "false"; vals[k] = String(v); if (k === "cmi.suspend_data" || k === "cmi.core.lesson_status") dirty = true; return "true"; },
+    LMSCommit: () => { commit(); return "true"; },
+    LMSGetLastError: () => "0", LMSGetErrorString: () => "", LMSGetDiagnostic: () => "",
+    kayakLearn: {
+      v: 1,
+      exam: { max: info.exam.max, used: info.exam.used, passed: info.exam.passed, locked: info.exam.locked, best: info.exam.best },
+      open: (i) => post(`/courses/${encodeURIComponent(cid)}/academy/open`, { lessonId: `m${i + 1}` }),
+      moduleDone: (i) => post("/progress", { courseId: cid, lessonId: `m${i + 1}` }).then((r) => {
+        if (r.issued?.length) toast(`Certificate earned: ${r.issued.map((x) => x.title).join(", ")}. Find it in My certificates.`, "ok", 8000);
+        return r;
+      }),
+      openExam: () => { location.hash = L(opts, "course", cid, "quiz"); },
+      coursePage: () => { location.hash = L(opts, "course", cid); },
+    },
+  };
+}
+
+async function academyExamPage(main, cid, opts) {
+  const c = CAT.courses.find((x) => x.id === cid);
+  if (!ME.signedIn) { main.innerHTML = `<div class="page"><div class="empty stack" style="align-items:center"><p>Sign in to take the final assessment.</p>${opts.signIn ? `<button class="btn btn-primary" id="si">Sign in</button>` : ""}</div></div>`; $("#si")?.addEventListener("click", opts.signIn); return; }
+  if (!owns(cid)) return paywall(main, c, opts);
+  const st = await api(`${opts.apiBase}/courses/${cid}/quiz`);
+  const cert = ME.certificates.find((x) => x.kind === "course" && x.ref_id === cid);
+  const left = Math.max(0, st.max - st.used);
+  const head = `<a href="${L(opts, "course", cid)}" class="small">${ico("chevron")} ${esc(c.title)}</a>
+    <div class="stack-sm"><span class="eyebrow">Final assessment · SpeakUpSafe Academy with Kayak Learn</span><h1>${esc(c.title)}</h1><p class="muted">${st.size} questions drawn for you from a bank of 100, covering every module. Pass mark ${st.pass}%. An attempt counts as soon as you start it; you can move between questions and change answers until you submit.</p></div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div class="card stack-sm"><span class="eyebrow">Attempts left</span><b style="font-size:1.6rem">${st.passed ? "–" : `${left} of ${st.max}`}</b></div><div class="card stack-sm"><span class="eyebrow">Pass mark</span><b style="font-size:1.6rem">${st.pass}%</b></div><div class="card stack-sm"><span class="eyebrow">Best so far</span><b style="font-size:1.6rem">${st.best == null ? "–" : st.best + "%"}</b></div></div>`;
+  let body;
+  if (st.passed) body = `<div class="note ok stack-sm"><h3>You passed with ${st.best}%</h3>${cert ? `<p>Your certificate of completion is ready.</p><a class="btn btn-primary btn-sm" href="${opts.apiBase}/certificates/${cert.id}/pdf">${ico("download")} Download certificate</a> <a class="btn btn-ghost btn-sm" href="/academy-badges/${esc(c.academy.code)}.png" download="${esc(c.academy.code)}-SpeakUpSafe-Academy-badge.png">${ico("download")} Digital badge</a>` : `<p>Confirm your email address to receive your certificate. We have sent you a link.</p>`}</div>`;
+  else if (st.locked) body = `<div class="note danger stack-sm"><h3>You have used all ${st.max} attempts</h3><p>Your best score was ${st.best}%. Write to learn@kayaksa.com and the course team will review a reset. You can still open the course player to review the videos and readings.</p></div>`;
+  else if (!st.ready) body = `<div class="note warn stack-sm"><h3>Finish every module first</h3><p>The final assessment opens when every module is finished in the course player.</p><a class="btn btn-primary btn-sm" href="${L(opts, "course", cid, "play")}">${ico("play")} Open the course player</a></div>`;
+  else body = `${st.used && st.scores.length ? `<div class="note warn">${ico("info")} Your last score was ${st.scores[st.scores.length - 1]}%. ${left === 1 ? "This is your last attempt." : "Review the modules before you try again."}</div>` : ""}<div class="row"><button class="btn btn-primary" id="go">${st.open ? `Continue attempt ${st.used}` : `Start attempt ${st.used + 1} of ${st.max}`} ${ico("arrow")}</button></div>`;
+  main.innerHTML = `<div class="page lesson">${head}${body}<div id="exam"></div></div>`;
+  $("#go")?.addEventListener("click", async (e) => {
+    setBusy(e.currentTarget, true, "Drawing your questions…");
+    let ex;
+    try { ex = await api(`${opts.apiBase}/courses/${cid}/exam/start`, { body: {} }); } catch (err) { toast(err.message, "err"); setBusy(e.currentTarget, false); return; }
+    main.innerHTML = `<div class="page lesson"><a href="${L(opts, "course", cid)}" class="small">${ico("chevron")} ${esc(c.title)}</a><div class="stack-sm"><span class="eyebrow">Final assessment · attempt ${ex.attempt} of ${ex.max}</span><h1>${esc(c.title)}</h1><p class="muted">${ex.questions.length} questions. Pass mark ${ex.pass}%. Unanswered questions count as wrong.</p></div>
+      <form class="stack" id="qf">${ex.questions.map((q, i) => `<fieldset class="card stack-sm" style="margin:0"><legend class="label" style="font-size:1rem;padding:0 4px">${i + 1}. ${esc(q.q)}</legend>${q.options.map((o, j) => `<label class="qopt" data-q="${i}" data-o="${j}"><input type="radio" name="q${i}" value="${j}"><span>${esc(o)}</span></label>`).join("")}<p class="small" data-why="${i}" hidden></p></fieldset>`).join("")}
+      <div class="row"><button class="btn btn-primary" type="submit">Submit the assessment</button></div></form><div id="res"></div></div>`;
+    $("#qf").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const answers = ex.questions.map((_, i) => (fd.get(`q${i}`) == null ? -1 : Number(fd.get(`q${i}`))));
+      const miss = answers.filter((x) => x < 0).length;
+      if (miss && !confirm(`${miss} question${miss > 1 ? "s are" : " is"} not answered and will count as wrong. Submit anyway?`)) return;
+      const btn = ev.submitter; setBusy(btn, true, "Marking…");
+      try {
+        const r = await api(`${opts.apiBase}/courses/${cid}/quiz`, { body: { drawId: ex.drawId, answers } });
+        r.review.forEach((rv, i) => { const w = $(`[data-why="${i}"]`); w.hidden = false; w.innerHTML = rv.correct ? `<b>${ico("check")} Correct.</b>` : `<b>Not this time.</b> Review the module this question comes from.`; });
+        $$("#qf input").forEach((x) => (x.disabled = true)); btn.remove();
+        const cert2 = r.issued?.find((x) => x.kind === "course");
+        $("#res").innerHTML = `<div class="note ${r.passed ? "ok" : "warn"} stack-sm"><h3>${r.passed ? "You passed" : "Not passed this time"}: ${r.score}% (${r.right} of ${r.total})</h3>
+          ${r.passed ? (r.verifyEmail ? `<p>Confirm your email address to receive your certificate. We have sent you a link.</p>` : cert2 ? `<p>Your certificate of completion is ready.</p><a class="btn btn-primary btn-sm" href="${opts.apiBase}/certificates/${cert2.id}/pdf">${ico("download")} Download certificate</a>` : `<p>Your certificate is in My certificates.</p>`)
+            : r.locked ? `<p>That was your last attempt. Write to learn@kayaksa.com and the course team will review a reset.</p>` : `<p>You need ${ex.pass}%. You have ${r.max - r.attempt} attempt${r.max - r.attempt === 1 ? "" : "s"} left, each with new questions. <a href="${L(opts, "course", cid, "play")}">Review the modules</a> first.</p><a class="btn btn-ghost btn-sm" href="${L(opts, "course", cid, "quiz")}">Back to the assessment page</a>`}</div>`;
+        $("#res").scrollIntoView({ behavior: "smooth" });
+        me(opts.apiBase, true);
+      } catch (err) { toast(err.message, "err"); setBusy(btn, false); }
+    };
+  });
 }

@@ -27,7 +27,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 export const SUFFIX = "-staging";
 export const STAGING_SECRETS = ["CLOUDFLARE_STAGING_API_TOKEN", "CLOUDFLARE_STAGING_ACCOUNT_ID"];
 // Production's resources, by name. None may appear in staging settings, whole or as a value.
-export const PRODUCTION_NAMES = ["kayaksa-meet", "kayaksa-internal", "kayaksa-www", "kayaksa-learn", "kayaksa-graphiq", "kayaksa-toolbar", "kayak-graphiq", "kayaksa-brand", "kayaksa-vault", "kayaksa-careers", "kayaksa-kay-voice", "kayak-graphiq-evidence", "kay-memory"];
+export const PRODUCTION_NAMES = ["kayaksa-meet", "kayaksa-internal", "kayaksa-www", "kayaksa-learn", "kayaksa-graphiq", "kayaksa-toolbar", "kayak-graphiq", "kayaksa-brand", "kayaksa-vault", "kayaksa-careers", "kayaksa-kay-voice", "kayak-graphiq-evidence", "kay-memory", "kayaksa-learn-academy"];
 // Settings the guard understands. Anything else is refused until someone adds it here in a reviewed change.
 const KNOWN = new Set(["$schema", "name", "main", "compatibility_date", "compatibility_flags", "workers_dev", "preview_urls", "triggers", "assets", "d1_databases", "durable_objects", "migrations", "r2_buckets", "ai", "rules", "observability", "vars"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

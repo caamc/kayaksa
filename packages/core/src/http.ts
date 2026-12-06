@@ -42,7 +42,8 @@ export function securityHeaders(opts: CspOptions & { noindex?: boolean; permissi
     h.set("Referrer-Policy", "strict-origin-when-cross-origin");
     h.set("Permissions-Policy", opts.permissions ?? "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
     h.set("Cross-Origin-Opener-Policy", "same-origin");
-    h.set("X-Frame-Options", "DENY");
+    // A response may allow its own framing (learn.kayaksa.com's course player is framed by its own course page).
+    if (!h.has("X-Frame-Options")) h.set("X-Frame-Options", "DENY");
     if (opts.noindex) h.set("X-Robots-Tag", "noindex, nofollow");
   };
 }

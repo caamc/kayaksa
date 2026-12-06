@@ -4,7 +4,7 @@ import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from catalog_part1 import TOPICS, PATHS, COURSES
-import catalog_part2, catalog_part3  # noqa: F401  (they append to COURSES)
+import catalog_part2, catalog_part3, catalog_academy  # noqa: F401  (they append to COURSES, and the Academy to TOPICS and PATHS)
 
 def B(id, topic, title, body, q, options, answer, why, minutes=2, audience="public"):
     return {"id": id, "topic": topic, "title": title, "minutes": minutes, "audience": audience, "body": body.strip(),
@@ -62,6 +62,11 @@ def main():
         for cid in p["courses"]:
             assert cid in ids, f"path {p['id']} references missing course {cid}"
     for c in COURSES:
+        if c.get("academy"):
+            a = c["academy"]
+            assert not c["quiz"]["questions"], f"{c['id']}: an Academy course's questions live in its package"
+            assert len(a["minSeconds"]) == len(c["lessons"]), f"{c['id']}: one minimum time per module"
+            assert 0 < a["examPass"] <= 100 and a["examSize"] > 0 and a["examAttempts"] > 0, f"{c['id']}: exam rules"
         for q in c["quiz"]["questions"]:
             assert 0 <= q["answer"] < len(q["options"]), f"bad answer in {c['id']}"
         assert c["topic"] in {t["id"] for t in TOPICS}

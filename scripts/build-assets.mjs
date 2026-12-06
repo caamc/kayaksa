@@ -17,6 +17,14 @@ for (const app of ["internal", "learn", "www", "meet"]) {
   cpSync(join(brand, "icons.svg"), join(shared, "icons.svg"));
 }
 
+// SpeakUpSafe Academy badges, shown on learn.kayaksa.com's certificate check (public: a badge names no one).
+{
+  const from = join(root, "packages/learnkit/assets/academy"), to = join(root, "apps/learn/public/academy-badges");
+  rmSync(to, { recursive: true, force: true });
+  mkdirSync(to, { recursive: true });
+  for (const f of readdirSync(from)) if (/^badge-.+\.png$/.test(f)) cpSync(join(from, f), join(to, f.slice(6)));
+}
+
 // Browser libraries, served from our own origin (no third-party CDNs).
 const vendor = {
   "pptxgen.bundle.js": "node_modules/pptxgenjs/dist/pptxgen.bundle.js",
