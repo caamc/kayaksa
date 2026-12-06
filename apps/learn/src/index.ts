@@ -385,11 +385,13 @@ async function speakUpSafeVerify(c: any, code: string, test: boolean) {
   }
   const pr = a.printed || {};
   const d = (x: string) => (x ? new Date(x).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }) : "");
-  const standing: Record<string, [string, string]> = { valid: ["ok", "Valid"], expired: ["warn", "Run out"], superseded: ["warn", "Replaced by a newer certificate"], withdrawn: ["danger", "Withdrawn"] };
+  const standing: Record<string, [string, string]> = { valid: ["ok", "Valid"], expired: ["warn", "Run out"], replaced: ["warn", "Replaced by a newer certificate"], withdrawn: ["danger", "Withdrawn"] };
+  // A SpeakUpSafe Academy course taken in SafeLearn: co-branded, with the course's badge.
+  const ac = pr.academy && /^[A-Z0-9-]{3,20}$/.test(String(pr.academy.code || "")) ? String(pr.academy.code) : "";
   const [cls, label] = standing[String(a.standing || "valid")] || ["ok", "Genuine"];
   const rows: [string, string][] = [["Certificate", pr.heading], ["Organisation", pr.company], ["Issued", d(pr.issued_at)], ["Valid until", d(pr.expires_at)], ["Score", pr.score != null ? `${pr.score}%` : ""], ["Reference", pr.ref], ["Law", pr.law], ["Signed by", pr.signed_by], ["Check code", shown]];
   return shellPage(`${pr.learner || "Certificate"} · ${title}`, `<div class="page lesson"><div class="verify-card stack">
-    <div class="row" style="gap:10px;align-items:center"><span class="badge ${cls}">${esc(label)}</span><span class="eyebrow">SpeakUpSafe SafeLearn · checked with SpeakUpSafe</span></div>
+    <div class="row" style="gap:12px;align-items:center">${ac ? `<img src="/academy-badges/${esc(ac)}.png" alt="" width="72" height="72">` : ""}<div class="stack-sm"><span class="badge ${cls}">${esc(label)}</span><span class="eyebrow">${ac ? `Certificate of completion · SpeakUpSafe Academy with Kayak Learn · ${esc(ac)}` : "SpeakUpSafe SafeLearn"} · checked with SpeakUpSafe</span></div></div>
     <h1>${esc(pr.learner || "")}</h1><p class="lead">completed <b>${esc(pr.course || "")}</b>${pr.issued_at ? ` on ${esc(d(pr.issued_at))}` : ""}.</p>${testNote}
     <dl class="kv">${rows.filter((x) => x[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${k === "Check code" ? `<code>${esc(v)}</code>` : esc(v)}</dd>`).join("")}</dl>
     ${a.code_added_later ? `<p class="small muted">This certificate's check code was added after it was issued.</p>` : ""}
