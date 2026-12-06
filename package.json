@@ -43,7 +43,7 @@
     "pptxgenjs": "4.0.1",
     "qrcode-generator": "1.5.2",
     "svg2pdf.js": "2.9.0",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "wrangler": "4.169.1"
   },
   "overrides": {
