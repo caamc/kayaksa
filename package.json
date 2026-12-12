@@ -39,7 +39,7 @@
     "leaflet": "1.9.4",
     "marked": "18.3.0",
     "pdfjs-dist": "6.5.438",
-    "playwright": "1.65.1",
+    "playwright": "1.65.2",
     "pptxgenjs": "4.0.1",
     "qrcode-generator": "1.5.2",
     "svg2pdf.js": "2.9.0",
